@@ -14,7 +14,9 @@ import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Separator } from '@/components/ui/separator'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
 
 import AuthorForm from '@/components/authors/AuthorForm'
 import ImageUpload from './ImageUpload'
@@ -22,7 +24,7 @@ import StepsEditor from './StepsEditor'
 import IngredientBuilder from './IngredientBuilder'
 
 import { createClient } from '@/lib/supabase/client'
-import { createRecipe, updateRecipe } from '@/app/actions/recipes'
+import { createRecipe, deleteRecipe, updateRecipe } from '@/app/actions/recipes'
 import { generateRecipeTags } from '@/lib/auto-tags'
 import { calculateNutrition } from '@/lib/nutrition'
 import { MINTO_FOOD_TEAM_AUTHOR, type RecipeAuthorOption } from '@/lib/recipe-authors'
@@ -38,6 +40,7 @@ import {
 interface RecipeFormProps {
   recipe?: Recipe
   initialIngredients?: IngredientRow[]
+  fromModeration?: boolean
 }
 
 interface FormValues {
@@ -84,7 +87,7 @@ function normalizeSavedSteps(value: string | null | undefined) {
     .join('\n')
 }
 
-export default function RecipeForm({ recipe, initialIngredients = [] }: RecipeFormProps) {
+export default function RecipeForm({ recipe, initialIngredients = [], fromModeration = false }: RecipeFormProps) {
   const router = useRouter()
   const isEdit = !!recipe
   const recipeTagCodes = recipe?.tags?.map(tag => tag.code) ?? []
@@ -98,6 +101,9 @@ export default function RecipeForm({ recipe, initialIngredients = [] }: RecipeFo
   )
   const [saving, setSaving] = useState(false)
   const [imageReading, setImageReading] = useState(false)
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const formBusy = saving || imageReading || deleting
   const teamAuthor = authors.find(author => author.slug === MINTO_FOOD_TEAM_AUTHOR.slug)
 
   const { register, control, handleSubmit, setValue } = useForm<FormValues>({
@@ -239,7 +245,7 @@ export default function RecipeForm({ recipe, initialIngredients = [] }: RecipeFo
   }
 
   async function onSubmit(data: FormValues) {
-    if (imageReading || saving) return
+    if (formBusy) return
     if (!data.name_ua.trim()) { toast.error('Назва (UA) обовʼязкова'); return }
     if (ingredients.some(i => !i.product_id)) {
       toast.error('Деякі інгредієнти не мають продукту'); return
@@ -304,18 +310,58 @@ export default function RecipeForm({ recipe, initialIngredients = [] }: RecipeFo
     }
   }
 
+  async function archiveRecipe() {
+    if (!recipe || formBusy) return
+    setDeleting(true)
+    try {
+      const result = await deleteRecipe(recipe.id)
+      if ('error' in result) {
+        toast.error(result.error)
+        return
+      }
+      setDeleteDialogOpen(false)
+      toast.success('Рецепт переміщено в архів')
+      router.replace('/moderation')
+    } catch {
+      toast.error('Не вдалося видалити рецепт. Спробуйте ще раз.')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const recipeForm = (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-0">
-      <div className="flex items-center justify-between px-8 py-4 border-b border-gray-200 bg-white sticky top-0 z-10">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-8 py-4 border-b border-gray-200 bg-white sticky top-0 z-10">
         <div>
           <h1 className="text-lg font-semibold">{isEdit ? 'Редагувати рецепт' : 'Новий рецепт'}</h1>
           {isEdit && <p className="text-xs text-gray-400 mt-0.5">ID: {recipe.id}</p>}
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => router.back()}>
+        <div className="flex flex-wrap items-center gap-2">
+          {isEdit && fromModeration && (
+            <Dialog open={deleteDialogOpen} onOpenChange={open => { if (!deleting) setDeleteDialogOpen(open) }}>
+              <DialogTrigger render={
+                <Button type="button" variant="destructive" size="sm" disabled={formBusy}>Видалити</Button>
+              } />
+              <DialogContent showCloseButton={false}>
+                <DialogHeader>
+                  <DialogTitle>Видалити рецепт?</DialogTitle>
+                  <DialogDescription>Рецепт буде переміщено в архів. Там його можна відновити.</DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button type="button" variant="outline" size="sm" disabled={deleting} onClick={() => setDeleteDialogOpen(false)}>
+                    Скасувати
+                  </Button>
+                  <Button type="button" variant="destructive" size="sm" disabled={formBusy} onClick={archiveRecipe}>
+                    {deleting ? 'Видаляємо…' : 'Видалити'}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+          <Button type="button" variant="outline" size="sm" disabled={deleting} onClick={() => router.back()}>
             Скасувати
           </Button>
-          <Button type="submit" size="sm" disabled={saving || imageReading}>
+          <Button type="submit" size="sm" disabled={formBusy}>
             {saving && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
             {isEdit ? 'Зберегти' : 'Створити'}
           </Button>
