@@ -145,7 +145,7 @@ export default function ModerationClient({
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <Link href={`/recipes/${recipe.id}/edit`} className="text-sm font-medium hover:underline">
+                    <Link href={`/recipes/${recipe.id}/edit?from=moderation`} className="text-sm font-medium hover:underline">
                       {name}
                     </Link>
                     {recipe.slug && (

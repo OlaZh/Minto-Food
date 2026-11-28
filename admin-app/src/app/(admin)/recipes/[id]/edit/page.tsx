@@ -37,10 +37,12 @@ function getTag(value: RecipeTagRow['tag']): Tag | null {
 
 interface EditRecipePageProps {
   params: Promise<{ id: string }>
+  searchParams: Promise<{ from?: string | string[] }>
 }
 
-export default async function EditRecipePage({ params }: EditRecipePageProps) {
+export default async function EditRecipePage({ params, searchParams }: EditRecipePageProps) {
   const { id } = await params
+  const { from } = await searchParams
   const supabase = await createClient()
 
   const { data: recipe, error } = await supabase
@@ -89,5 +91,5 @@ export default async function EditRecipePage({ params }: EditRecipePageProps) {
       .filter((tag): tag is Tag => Boolean(tag)),
   }
 
-  return <RecipeForm recipe={normalizedRecipe} initialIngredients={ingredients} />
+  return <RecipeForm recipe={normalizedRecipe} initialIngredients={ingredients} fromModeration={from === 'moderation'} />
 }

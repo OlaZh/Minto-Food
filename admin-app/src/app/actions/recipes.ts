@@ -175,13 +175,18 @@ async function syncTags(
 export async function deleteRecipe(id: string): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient()
   await assertAdmin(supabase)
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('recipes')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', id)
+    .is('deleted_at', null)
+    .select('id')
+    .maybeSingle()
   if (error) return { error: error.message }
+  if (!data) return { error: 'Рецепт уже в архіві або недоступний.' }
   revalidatePath('/recipes')
   revalidatePath('/moderation')
+  revalidatePath('/archive')
   return { ok: true }
 }
 
