@@ -28,14 +28,12 @@ import { createRecipe, deleteRecipe, updateRecipe } from '@/app/actions/recipes'
 import { generateRecipeTags } from '@/lib/auto-tags'
 import { calculateNutrition } from '@/lib/nutrition'
 import { MINTO_FOOD_TEAM_AUTHOR, type RecipeAuthorOption } from '@/lib/recipe-authors'
+import { DISH_TYPES, MEAL_TYPES, RECIPE_TAG_CODES, readRecipeClassification } from '@/lib/recipe-classification'
 import type {
   Recipe, IngredientRow, Product, Tag,
   RecipeStatus,
 } from '@/lib/types'
-import {
-  RECIPE_TYPES, RECIPE_CATEGORIES, RECIPE_CUISINES, COOKING_METHODS,
-  DIFFICULTY_OPTIONS, LOCALES,
-} from '@/lib/types'
+import { RECIPE_CUISINES, COOKING_METHODS, DIFFICULTY_OPTIONS, LOCALES } from '@/lib/types'
 
 interface RecipeFormProps {
   recipe?: Recipe
@@ -57,8 +55,8 @@ interface FormValues {
   steps: string
   steps_en: string
   steps_pl: string
-  type: string
-  category: string
+  dish_types: string[]
+  meal_types: string[]
   cuisine: string
   cooking_method: string
   difficulty: string
@@ -121,8 +119,7 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
       steps: normalizeSavedSteps(recipe?.steps),
       steps_en: normalizeSavedSteps(recipe?.steps_en),
       steps_pl: normalizeSavedSteps(recipe?.steps_pl),
-      type: recipe?.type ?? '',
-      category: recipe?.category ?? '',
+      ...readRecipeClassification(recipe ?? {}),
       cuisine: recipe?.cuisine ?? '',
       cooking_method: recipe?.cooking_method ?? '',
       difficulty: recipe?.difficulty ?? '',
@@ -143,8 +140,8 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
     },
   })
 
-  const watchedType = useWatch({ control, name: 'type' })
-  const watchedCategory = useWatch({ control, name: 'category' })
+  const watchedDishTypes = useWatch({ control, name: 'dish_types' })
+  const watchedMealTypes = useWatch({ control, name: 'meal_types' })
   const watchedCookingMethod = useWatch({ control, name: 'cooking_method' })
   const watchedStatus = useWatch({ control, name: 'status' })
   const watchedYieldRatio = useWatch({ control, name: 'yield_ratio' })
@@ -162,7 +159,7 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
           .from('tags')
           .select('id, code, name_ua, name_en, name_pl')
           .eq('is_active', true)
-          .in('type', ['dietary', 'lifestyle'])
+          .in('code', RECIPE_TAG_CODES)
           .order('code'),
       ])
       if (authorRows) {
@@ -182,8 +179,8 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
 
   const suggestedTagCodes = generateRecipeTags(
     ingredients,
-    watchedCategory,
-    watchedType,
+    watchedMealTypes,
+    watchedDishTypes,
     watchedCookingMethod
   ).filter(code => allTags.some(tag => tag.code === code))
   const selectedTagCodes = manualSelectedTagCodes ?? suggestedTagCodes
@@ -271,8 +268,8 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
         steps: data.steps || undefined,
         steps_en: data.steps_en || undefined,
         steps_pl: data.steps_pl || undefined,
-        type: data.type || null,
-        category: data.category || null,
+        dish_types: data.dish_types,
+        meal_types: data.meal_types,
         cuisine: data.cuisine || null,
         cooking_method: data.cooking_method || null,
         difficulty: data.difficulty || undefined,
@@ -392,19 +389,17 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <SelectField
+              <ClassificationField
                 label="Тип страви"
-                id="type"
-                options={RECIPE_TYPES}
-                currentValue={watchedType}
-                {...register('type')}
+                options={DISH_TYPES}
+                selected={watchedDishTypes}
+                onChange={values => setValue('dish_types', values, { shouldDirty: true })}
               />
-              <SelectField
-                label="Категорія"
-                id="category"
-                options={RECIPE_CATEGORIES}
-                currentValue={watchedCategory}
-                {...register('category')}
+              <ClassificationField
+                label="Прийом їжі"
+                options={MEAL_TYPES}
+                selected={watchedMealTypes}
+                onChange={values => setValue('meal_types', values, { shouldDirty: true })}
               />
               <SelectField
                 label="Метод приготування"
@@ -874,3 +869,38 @@ const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
   )
 )
 SelectField.displayName = 'SelectField'
+
+function ClassificationField({ label, options, selected, onChange }: {
+  label: string
+  options: { value: string; ua: string }[]
+  selected: string[]
+  onChange: (values: string[]) => void
+}) {
+  const summary = options.filter(option => selected.includes(option.value)).map(option => option.ua).join(', ')
+
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <span className="block text-xs font-medium">{label}</span>
+      <details name="recipe-classification" className="rounded-md border border-input bg-background text-sm">
+        <summary aria-label={summary ? `${label} — ${summary}` : label} title={summary} className="cursor-pointer px-2 py-2">
+          <span className="inline-block max-w-[calc(100%-1rem)] truncate align-bottom">{summary || '— Не вибрано —'}</span>
+        </summary>
+        <div role="group" aria-label={label} className="max-h-48 overflow-auto border-t border-input p-1">
+          {options.map(option => (
+            <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 hover:bg-accent">
+              <input
+                type="checkbox"
+                className="accent-primary"
+                checked={selected.includes(option.value)}
+                onChange={event => onChange(event.target.checked
+                  ? [...selected, option.value]
+                  : selected.filter(value => value !== option.value))}
+              />
+              <span>{option.ua}</span>
+            </label>
+          ))}
+        </div>
+      </details>
+    </div>
+  )
+}

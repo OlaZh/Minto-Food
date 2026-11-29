@@ -9,7 +9,6 @@ type ReportRecipeRow = {
   image: string | null
   status: string
   user_id: string | null
-  category: string | null
 }
 
 type ReportRow = {
@@ -62,7 +61,7 @@ export default async function ReportsPage({
     .from('recipe_reports')
     .select(`
       id, reason, admin_notes, created_at, status, recipe_id, reporter_id,
-      recipe:recipes(id, slug, name_ua, name_en, image, status, user_id, category)
+      recipe:recipes(id, slug, name_ua, name_en, image, status, user_id)
     `)
     .order('created_at', { ascending: false })
     .limit(100)

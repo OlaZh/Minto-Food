@@ -6,6 +6,7 @@ import { showToast, getLocalDateString, pluralUA, convertToBaseUnit } from './ut
 import { showLoading, showEmpty, showConfirmModal } from './ui-components.js';
 import { getLang, setLang, saveWeekShoppingList, setItem, getItem } from './storage.js';
 import { getRecipeDisplayName } from './recipe-utils.js';
+import { recipeClassificationLabels } from './recipe-classification-values.js';
 import { iconMoreVertical, iconPlus, iconAlert, iconBookOpen, iconGlobe, iconClose } from './icons.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -608,11 +609,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function createRecipeResultItem(recipe) {
     const name = getRecipeName(recipe);
+    const classification = recipeClassificationLabels(recipe, lang).join(' · ');
     const item = document.createElement('div');
     item.className = 'week-modal__result-item';
     item.innerHTML = `
       <div class="week-modal__result-info">
         <span class="week-modal__result-name">${name}</span>
+        ${classification ? `<span class="week-modal__result-kcal">${classification}</span>` : ''}
         <span class="week-modal__result-kcal">${recipe.kcal || 0} ${t('kcalShort')} · ${t('proteinLetter')}${recipe.protein || 0} ${t('fatLetter')}${recipe.fat || 0} ${t('carbsLetter')}${recipe.carbs || 0}</span>
       </div>
       <button class="week-modal__result-add">+</button>

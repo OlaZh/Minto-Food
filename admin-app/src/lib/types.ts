@@ -54,6 +54,8 @@ export interface Recipe {
   recipe_yield: number | null
   type: string | null
   category: string | null
+  meal_types?: string[] | null
+  dish_types?: string[] | null
   cuisine: string | null
   cooking_method: string | null
   difficulty: string | null
@@ -83,33 +85,6 @@ export const UNITS = [
   'g', 'kg', 'ml', 'l', 'pcs', 'tbsp', 'tsp', 'cup', 'pinch',
 ]
 
-export const RECIPE_TYPES = [
-  { value: 'porridge', label: 'Каша' },
-  { value: 'soup', label: 'Суп' },
-  { value: 'salad', label: 'Салат' },
-  { value: 'side_dish', label: 'Гарнір' },
-  { value: 'main_course', label: 'Основна страва' },
-  { value: 'pasta', label: 'Паста' },
-  { value: 'sauce', label: 'Соус' },
-  { value: 'sandwich', label: 'Сендвіч' },
-  { value: 'casserole', label: 'Запіканка' },
-  { value: 'pancakes', label: 'Млинці' },
-  { value: 'omelet', label: 'Омлет' },
-  { value: 'smoothie', label: 'Смузі' },
-]
-
-export const RECIPE_CATEGORIES = [
-  { value: 'breakfast', label: 'Сніданок' },
-  { value: 'lunch', label: 'Обід' },
-  { value: 'dinner', label: 'Вечеря' },
-  { value: 'snack', label: 'Перекус' },
-  { value: 'dessert', label: 'Десерт' },
-  { value: 'drinks', label: 'Напої' },
-  { value: 'bakery', label: 'Випічка' },
-  { value: 'fast', label: 'Швидкий' },
-  { value: 'no_power', label: 'Без світла' },
-]
-
 export const RECIPE_CUISINES = [
   { value: 'european', label: 'Європейська' },
   { value: 'ukrainian', label: 'Українська' },
@@ -124,7 +99,7 @@ export const COOKING_METHODS = [
   { value: 'frying', label: 'Смаження' },
   { value: 'baking', label: 'Запікання' },
   { value: 'steaming', label: 'На парі' },
-  { value: 'grilling', label: 'Гриль' },
+  { value: 'grilling', label: 'На грилі' },
   { value: 'stewing', label: 'Тушкування' },
   { value: 'soaking', label: 'Замочування' },
   { value: 'fresh', label: 'Без термообробки' },

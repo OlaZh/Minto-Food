@@ -4951,6 +4951,54 @@ svg[viewBox="0 0 24 24"] {
   border-radius: var(--radius-sm);
 }
 
+.recipe-classification-field {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.recipe-classification-field legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.recipe-classification-picker summary {
+  list-style: none;
+}
+.recipe-classification-picker summary::-webkit-details-marker {
+  display: none;
+}
+.recipe-classification-picker summary > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recipe-classification-picker[open] summary .arrow {
+  transform: rotate(225deg);
+}
+.recipe-classification-picker__options {
+  max-height: 12rem;
+  overflow-y: auto;
+  padding: 4px;
+  margin-top: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+}
+.recipe-classification-picker__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.recipe-classification-picker__option input {
+  flex: none;
+  accent-color: var(--color-accent);
+}
+
 #recipe-create-modal [hidden], #view-recipe-modal [hidden] {
   display: none !important;
 }
@@ -7895,6 +7943,10 @@ svg[viewBox="0 0 24 24"] {
 .recipe-filters-panel {
   position: relative;
 }
+.recipe-filters-panel .subfilter-group {
+  max-height: min(45dvh, 24rem);
+  overflow-y: auto;
+}
 
 .filter-option {
   display: inline-flex;
@@ -7939,6 +7991,9 @@ svg[viewBox="0 0 24 24"] {
   display: flex;
   justify-content: flex-end;
   padding-top: 4px;
+}
+.filter-reset-row[hidden] {
+  display: none;
 }
 
 .filter-reset-btn {
@@ -8073,6 +8128,21 @@ svg[viewBox="0 0 24 24"] {
     gap: var(--space-xs);
   }
 }
+.recipe-card__classification {
+  overflow: hidden;
+  margin: 0 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.recipe-filter-count {
+  opacity: 0.55;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 /* =============================================================
    PROFILE PAGE — SCSS (CLEANED & UPDATED)
    ============================================================= */

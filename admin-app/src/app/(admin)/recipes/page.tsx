@@ -5,6 +5,7 @@ import { publishScheduledRecipes } from '@/app/actions/recipes'
 import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/supabase/server'
 import { RECIPE_STATUS_LABELS } from '@/lib/recipe-status'
+import { RECIPE_CLASSIFICATION_COLUMNS, recipeClassificationLabels, type RecipeClassification } from '@/lib/recipe-classification'
 import NewRecipeLink from './NewRecipeLink'
 import { RecipeListPhotos, RecipeThumbnail } from './RecipeListPhotos'
 
@@ -20,7 +21,7 @@ const STATUS_TABS = [
 const PAGE_SIZE = 100
 const RECIPE_LIST_COLUMNS = `
   id, name_ua, name_en, name_pl, status, created_at, is_public,
-  kcal, category, type, available_locales, author_profile_id,
+  kcal, ${RECIPE_CLASSIFICATION_COLUMNS}, available_locales, author_profile_id,
   author_profile:recipe_author_profiles(display_name)
 `
 
@@ -28,7 +29,7 @@ type RecipeAuthor = {
   display_name: string | null
 }
 
-type RecipeRow = {
+type RecipeRow = RecipeClassification & {
   id: string
   name_ua: string | null
   name_en: string | null
@@ -37,8 +38,6 @@ type RecipeRow = {
   created_at: string
   is_public: boolean | null
   kcal: number | null
-  category: string | null
-  type: string | null
   available_locales: string[] | null
   author_profile_id: string | null
   author_profile: unknown
@@ -207,6 +206,7 @@ async function RecipesResults({ status, search, page }: { status: string; search
           const status = RECIPE_STATUS_LABELS[recipe.status] ?? RECIPE_STATUS_LABELS.draft
           const author = getAuthorProfile(recipe.author_profile)
           const recipeName = recipe.name_ua || recipe.name_en || recipe.name_pl || '(без назви)'
+          const classification = recipeClassificationLabels(recipe, 'ua').join(' · ')
 
           return (
             <Link
@@ -223,7 +223,7 @@ async function RecipesResults({ status, search, page }: { status: string; search
                   <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${status.class}`}>
                     {status.label}
                   </span>
-                  {recipe.category && <span className="text-xs text-gray-400">{recipe.category}</span>}
+                  {classification && <span className="text-xs text-gray-400">{classification}</span>}
                   {author?.display_name && (
                     <span className="text-xs text-gray-400">— {author.display_name}</span>
                   )}

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { RECIPE_CLASSIFICATION_COLUMNS, type RecipeClassification } from '@/lib/recipe-classification'
 import ArchiveClient from './ArchiveClient'
 
 type ArchiveProfile = {
@@ -18,14 +19,13 @@ type ArchivedProductRow = {
   user_id: string | null
 }
 
-type ArchivedRecipeRow = {
+type ArchivedRecipeRow = RecipeClassification & {
   id: string
   name_ua: string | null
   name_en: string | null
   image: string | null
   deleted_at: string | null
   user_id: string | null
-  category: string | null
 }
 
 export default async function ArchivePage({
@@ -62,7 +62,7 @@ export default async function ArchivePage({
 
   const { data: recipes } = await supabase
     .from('recipes')
-    .select('id, name_ua, name_en, image, deleted_at, user_id, category')
+    .select(`id, name_ua, name_en, image, deleted_at, user_id, ${RECIPE_CLASSIFICATION_COLUMNS}`)
     .not('deleted_at', 'is', null)
     .order('deleted_at', { ascending: false })
     .limit(100)

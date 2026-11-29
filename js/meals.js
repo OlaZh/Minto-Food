@@ -7,6 +7,7 @@ import { initBarcodeScanner } from './barcode-scanner.js';
 import { decodeHTMLEntities, escapeHTML, getLocalDateString, showToast, setButtonLoading } from './utils.js';
 import { getDailyCaloriesNorm, getLang, setLang, getItem, setItem } from './storage.js';
 import { showConfirmModal } from './ui-components.js';
+import { recipeClassificationLabels } from './recipe-classification-values.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   let currentSelectedDate = getLocalDateString();
@@ -879,6 +880,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const kcal = food.kcal || 0;
     const isOwn = food.user_id ? true : false;
     const isScanned = food._isScanned ? true : false;
+    const classification = type === 'recipe' ? recipeClassificationLabels(food, lang).join(' · ') : '';
 
     const scannedBadge = isScanned
       ? ` <span class="modal__badge modal__badge--scanned" title="${t('scannedProductTitle')}">${iconBarcode}</span>`
@@ -893,6 +895,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       <div>
         <strong>${safeName}</strong>${rawHint}${isOwn ? ` <span class="modal__badge">${t('ownBadge')}</span>` : ''}${scannedBadge}
         <div style="font-size:12px; opacity:0.7;">
+          ${classification ? `${classification} · ` : ''}
           ${kcal} ${t('kcal')} / ${t('per100')}
         </div>
       </div>

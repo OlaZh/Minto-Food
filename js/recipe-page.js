@@ -9,24 +9,7 @@ import { iconShare, iconPlate, iconLeaf, iconBookOpen, iconStar } from './icons.
 import { safeImageUrl } from './utils.js';
 import { getRecipeSource, renderSourcePanel } from './recipe-sources.js';
 import { getRecipeDisplayIngredients, getRecipeDisplaySteps } from './recipe-utils.js';
-
-const CATEGORY_LABELS = {
-  breakfast: 'Сніданок', lunch: 'Обід',    dinner: 'Вечеря',
-  snack:     'Перекус',  dessert: 'Десерт', drinks: 'Напої',
-  bakery:    'Випічка',  fast: 'Швидкий',   no_power: 'Без світла',
-};
-
-const CATEGORY_LABELS_EN = {
-  breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner',
-  snack:     'Snack',     dessert: 'Dessert', drinks: 'Drinks',
-  bakery:    'Bakery',    fast:    'Quick',   no_power: 'No-power',
-};
-
-const CATEGORY_LABELS_PL = {
-  breakfast: 'Śniadanie', lunch: 'Obiad', dinner: 'Kolacja',
-  snack:     'Przekąska', dessert: 'Deser', drinks: 'Napoje',
-  bakery:    'Pieczywo',  fast:   'Szybki', no_power: 'Bez prądu',
-};
+import { RECIPE_CLASSIFICATION_COLUMNS, recipeClassificationLabels } from './recipe-classification-values.js';
 
 // UI-лейбли тіла сторінки рецепту (ключі _getLang(): 'uk' | 'en' | 'pl')
 const UI_LABELS = {
@@ -125,7 +108,7 @@ async function init() {
     .from('recipes')
     .select(`
       id, name_ua, name_en, name_pl, slug, image, kcal, protein, fat, carbs,
-      ingredients, ingredients_en, ingredients_pl, steps, steps_en, steps_pl, category,
+      ingredients, ingredients_en, ingredients_pl, steps, steps_en, steps_pl, ${RECIPE_CLASSIFICATION_COLUMNS},
       user_id, created_at, prep_time_min, cook_time_min, total_time_min, recipe_yield,
       author_profile:recipe_author_profiles(display_name)
     `)
@@ -188,7 +171,7 @@ async function _updateOwnerSource(user) {
 
 function _renderRecipe(recipe, authorName, ingredients) {
   const name     = _getLocalizedName(recipe, _getLang());
-  const catLabel = _getCategoryLabel(recipe.category, _getLang());
+  const classification = recipeClassificationLabels(recipe, _getLang());
   const safeHeroImage = _safeImage(recipe.image);
 
   const heroHtml = safeHeroImage
@@ -203,7 +186,7 @@ function _renderRecipe(recipe, authorName, ingredients) {
 
   const metaItems = [
     authorName ? `<span>${_t('author')}: <b>${_esc(authorName)}</b></span>` : '',
-    catLabel   ? `<span class="rp-meta__chip">${catLabel}</span>`  : '',
+    ...classification.map(label => `<span class="rp-meta__chip">${_esc(label)}</span>`),
     recipe.rating_count > 0
       ? `<span class="rp-meta__rating">${iconStar} ${Number(recipe.rating).toFixed(1)} (${recipe.rating_count})</span>`
       : '',
@@ -450,12 +433,6 @@ function _getLocalizedSteps(recipe, lang) {
   return getRecipeDisplaySteps(recipe, lang);
 }
 
-function _getCategoryLabel(category, lang) {
-  if (lang === 'en') return CATEGORY_LABELS_EN[category] ?? category ?? '';
-  if (lang === 'pl') return CATEGORY_LABELS_PL[category] ?? category ?? '';
-  return CATEGORY_LABELS[category] ?? category ?? '';
-}
-
 function _buildDescription(recipe, authorName, lang = 'uk') {
   const parts = [];
   if (lang === 'en') {
@@ -476,13 +453,13 @@ function _buildDescription(recipe, authorName, lang = 'uk') {
   }
 
   const macros   = parts.length ? parts.join(' · ') : '';
-  const catLabel = _getCategoryLabel(recipe.category, lang);
+  const classification = recipeClassificationLabels(recipe, lang).join(', ');
   const author   = authorName
     ? (lang === 'en' ? `Author: ${authorName}.` : lang === 'pl' ? `Autor: ${authorName}.` : `Автор: ${authorName}.`)
     : '';
   const steps    = recipe.steps ? recipe.steps.slice(0, 120).trimEnd() + '…' : '';
 
-  return [catLabel, macros, author, steps].filter(Boolean).join(' ').slice(0, 160);
+  return [classification, macros, author, steps].filter(Boolean).join(' ').slice(0, 160);
 }
 
 function _setMeta(attr, key, value) {
@@ -499,6 +476,7 @@ function _setMeta(attr, key, value) {
 function _injectSchemaOrg(recipe, authorName, ingredients) {
   const lang = _getLang();
   const name = _getLocalizedName(recipe, lang);
+  const classification = recipeClassificationLabels(recipe, lang).join(', ');
   const ingredientText = getRecipeDisplayIngredients(recipe, lang);
   const steps = getRecipeDisplaySteps(recipe, lang).split(/\\n|\n/).map(s => s.replace(/^\d+\.\s*/, '').trim()).filter(Boolean);
 
@@ -514,7 +492,7 @@ function _injectSchemaOrg(recipe, authorName, ingredients) {
     ...(recipe.cook_time_min  && { cookTime:  `PT${recipe.cook_time_min}M`  }),
     ...(recipe.total_time_min && { totalTime: `PT${recipe.total_time_min}M` }),
     ...(recipe.recipe_yield   && { recipeYield: String(recipe.recipe_yield) }),
-    ...(recipe.category && { recipeCategory: CATEGORY_LABELS[recipe.category] ?? recipe.category }),
+    ...(classification && { recipeCategory: classification }),
     recipeCuisine: 'Ukrainian',
     recipeIngredient: ingredientText.trim()
       ? ingredientText.split(/\r?\n/).map(line => line.trim()).filter(Boolean)

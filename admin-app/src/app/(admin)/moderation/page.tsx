@@ -1,9 +1,10 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { RECIPE_CLASSIFICATION_COLUMNS, type RecipeClassification } from '@/lib/recipe-classification'
 import ModerationClient from './ModerationClient'
 import { moderationHref, type ModerationFilter } from './filters'
 
-type ModerationRecipeRow = {
+type ModerationRecipeRow = RecipeClassification & {
   id: string
   slug: string | null
   name_ua: string | null
@@ -11,7 +12,6 @@ type ModerationRecipeRow = {
   image: string | null
   status: string
   created_at: string | null
-  category: string | null
   user_id: string | null
   kcal: number | null
   steps: unknown
@@ -63,7 +63,7 @@ export default async function ModerationPage({
   let query = supabase
     .from('recipes')
     .select(
-      'id, slug, name_ua, name_en, image, status, created_at, category, user_id, kcal, steps, is_public, is_image_flagged, image_nsfw_score, has_pending_update',
+      `id, slug, name_ua, name_en, image, status, created_at, ${RECIPE_CLASSIFICATION_COLUMNS}, user_id, kcal, steps, is_public, is_image_flagged, image_nsfw_score, has_pending_update`,
       { count: 'exact' }
     )
     .is('deleted_at', null)

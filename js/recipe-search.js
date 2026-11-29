@@ -1,13 +1,15 @@
+import { RECIPE_CLASSIFICATION_COLUMNS } from './recipe-classification-values.js';
+
 const SEARCH_FIELDS = [
   'name_ua', 'name_en', 'name_pl',
   'ingredients', 'ingredients_en', 'ingredients_pl',
 ];
 const SEARCH_CARD_FIELDS = [
   ...SEARCH_FIELDS, 'id', 'user_id', 'status', 'is_public', 'entry_type',
-  'category', 'time_minutes', 'difficulty', 'total_weight', 'kcal',
+  RECIPE_CLASSIFICATION_COLUMNS, 'time_minutes', 'difficulty', 'total_weight', 'kcal',
   'has_pending_update', 'moderation_note',
 ].join(',');
-const SEARCH_PAGE_SIZE = 500;
+const RECIPE_PAGE_SIZE = 500;
 const MAX_ENCODED_SEARCH_TERM = 640;
 const APOSTROPHES = "'’ʼ";
 
@@ -59,33 +61,49 @@ export function selectAccessibleRecipes(client, columns, userId) {
   return request.eq('status', 'published').eq('is_public', true);
 }
 
-export async function searchRecipeCards(client, query, userId, signal) {
+export function selectFilteredRecipes(client, columns, userId, filters = {}) {
+  const tagIds = filters.tags;
+  const selection = tagIds?.length ? `${columns},recipe_tags!inner(tag_id)` : columns;
+  let request = selectAccessibleRecipes(client, selection, userId);
+  for (const field of ['meal_types', 'dish_types']) {
+    if (filters[field]?.length) request = request.overlaps(field, filters[field]);
+  }
+  if (filters.cooking_method?.length) request = request.in('cooking_method', filters.cooking_method);
+  if (tagIds?.length) request = request.in('recipe_tags.tag_id', tagIds);
+  return request;
+}
+
+export async function readRecipePages(select, signal) {
+  const recipes = [];
+  let lastId = null;
+  while (!signal?.aborted) {
+    let request = select().order('id').limit(RECIPE_PAGE_SIZE);
+    if (lastId !== null) request = request.gt('id', lastId);
+    if (signal) request = request.abortSignal(signal);
+
+    const { data, error } = await request;
+    if (error || signal?.aborted) return { error };
+    const rows = data || [];
+    recipes.push(...rows);
+    if (rows.length < RECIPE_PAGE_SIZE) break;
+    lastId = rows.at(-1).id;
+  }
+  return { data: recipes };
+}
+
+export async function searchRecipeCards(client, query, userId, signal, filters) {
   const normalized = normalizeSearchText(query);
   const { term, complete } = toPostgresTerm(normalized);
   const postgresPattern = wordPattern(term, '[:alnum:]\u0300-\u036f', APOSTROPHES, complete);
   const filter = SEARCH_FIELDS.map(column => `${column}.imatch."${escapePostgrestValue(postgresPattern)}"`).join(',');
   const wholeWord = new RegExp(wordPattern(escapeRegex(normalized), '\\p{L}\\p{M}\\p{N}', "'"), 'iu');
-  const recipes = [];
-  let lastId = null;
-
-  while (!signal.aborted) {
-    let request = selectAccessibleRecipes(client, SEARCH_CARD_FIELDS, userId)
-      .or(filter)
-      .order('id')
-      .limit(SEARCH_PAGE_SIZE)
-      .abortSignal(signal);
-    if (lastId !== null) request = request.gt('id', lastId);
-
-    const { data, error } = await request;
-    if (error || signal.aborted) return { error };
-    const rows = data || [];
-    recipes.push(...rows.filter(recipe => SEARCH_FIELDS.some(field => {
-      const text = recipe[field];
-      return text && wholeWord.test(normalizeSearchText(text));
-    })));
-    if (rows.length < SEARCH_PAGE_SIZE) break;
-    lastId = rows.at(-1).id;
-  }
-
-  return { data: recipes };
+  const { data, error } = await readRecipePages(
+    () => selectFilteredRecipes(client, SEARCH_CARD_FIELDS, userId, filters).or(filter),
+    signal,
+  );
+  if (error || signal?.aborted) return { error };
+  return { data: (data || []).filter(recipe => SEARCH_FIELDS.some(field => {
+    const text = recipe[field];
+    return text && wholeWord.test(normalizeSearchText(text));
+  })) };
 }

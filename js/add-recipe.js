@@ -1,4 +1,7 @@
 import { RECIPE_FILTER_GROUPS as COLUMN_GROUPS } from './recipe-classification.js';
+import {
+  RECIPE_CLASSIFICATION_COLUMNS, RECIPE_TAG_CODES, readRecipeClassification, recipeClassificationLabels,
+} from './recipe-classification-values.js';
 import { supabase } from './supabaseClient.js';
 import { initAuth } from './auth.js';
 import { showToast, escapeHTML, safeImageUrl, withButtonLoading } from './utils.js';
@@ -9,7 +12,7 @@ import { lockScroll, unlockScroll } from './scroll-lock.js';
 import { showLoading, showConfirmModal } from './ui-components.js';
 import { initRecipeModal, openRecipeModal, openRecipeModalForEdit } from './recipe-modal.js';
 import { sourceText, attachPrivateCovers, getRecipeSource, renderSourcePanel } from './recipe-sources.js';
-import { searchRecipeCards, selectAccessibleRecipes } from './recipe-search.js';
+import { readRecipePages, searchRecipeCards, selectAccessibleRecipes, selectFilteredRecipes } from './recipe-search.js';
 import {
   iconSearch, iconGlobe as iconGlobal, iconMoreVertical,
   iconHeart, iconPlus, iconEdit, iconTrash, iconBookmark, iconFlag,
@@ -310,31 +313,20 @@ async function loadAndDisplayRecipes(force = false) {
 
   if (!force && !hasActiveFilters()) {
     showRecipesWelcomeState();
-    if (!currentUser) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (requestId === recipeListRequestId) currentUser = user;
-    }
     return;
   }
 
   showRecipesLoading();
+  const userId = currentUser?.id;
+  activeRecipeSearch = new AbortController();
+  const { signal } = activeRecipeSearch;
+  const filters = recipeFilterValues();
+  const { data, error } = await readRecipePages(
+    () => selectFilteredRecipes(supabase, '*', userId, filters),
+    signal,
+  );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (requestId !== recipeListRequestId) return;
-  currentUser = user;
-
-  let query = supabase.from('recipes').select('*');
-
-  if (user) {
-    query = query.or(`status.eq.published,user_id.eq.${user.id}`);
-  }
-
-  const { data, error } = await query;
-
-  if (requestId !== recipeListRequestId) return;
+  if (requestId !== recipeListRequestId || signal.aborted || userId !== currentUser?.id) return;
   if (error) {
     showRecipesLoadError(error);
     return;
@@ -355,9 +347,8 @@ function formatText(key, vars = {}) {
   );
 }
 
-function getCategoryLabel(value) {
-  const key = `cat_${value}`;
-  return t(key) !== key ? t(key) : value;
+function classificationText(recipe) {
+  return recipeClassificationLabels(recipe, getLang()).join(' · ');
 }
 
 function getDifficultyLabel(value) {
@@ -388,25 +379,7 @@ function getRecipeNutritionNote(recipe) {
 }
 
 // =============================================================
-// ФІЛЬТРИ — дворівнева архітектура
-//   1. COLUMN_GROUPS — фільтрують напряму по колонках recipes
-//   2. TAG_GROUP_TYPES — фільтрують через recipe_tags (з tags table)
-// =============================================================
-// Типи тегів що приходять з tags table (via recipe_tags)
-const TAG_GROUP_LABEL_KEYS = {
-  dietary:   'filterGroupDietary',
-  lifestyle: 'filterGroupLifestyle',
-  // legacy
-  diet:      'filterGroupDietary',
-  nutrition: 'filterGroupDietary',
-  health:    'filterGroupDietary',
-};
-
-const COLUMN_GROUP_IDS = new Set(COLUMN_GROUPS.map((g) => g.id));
-
-// selectedFilters: { [groupId]: Set }
-//   для column-груп → Set<string value>
-//   для tag-груп   → Set<number tagId>
+// Фільтри каталогу. Усередині кожної групи значення об’єднуються через OR.
 const selectedFilters = {};
 
 // id вкладки, яка зараз відкрита (зберігається між перебудовами панелі)
@@ -442,68 +415,8 @@ function hasActiveFilters() {
   return Object.values(selectedFilters).some((s) => s.size > 0);
 }
 
-async function applyRecipeFilters() {
-  const requestId = startRecipeListRequest();
-  showRecipesLoading();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (requestId !== recipeListRequestId) return;
-  currentUser = user;
-  const statusFilter = user
-    ? `status.eq.published,user_id.eq.${user.id}`
-    : 'status.eq.published';
-
-  // 1. Тагові групи → отримуємо recipe_id через recipe_tags
-  const activeTagGroups = Object.entries(selectedFilters).filter(
-    ([key, s]) => s.size > 0 && !COLUMN_GROUP_IDS.has(key),
-  );
-
-  let tagMatchingIds = null;
-  if (activeTagGroups.length > 0) {
-    const recipeSets = await Promise.all(
-      activeTagGroups.map(async ([, tagIds]) => {
-        const { data } = await supabase
-          .from('recipe_tags')
-          .select('recipe_id')
-          .in('tag_id', [...tagIds]);
-        return new Set((data || []).map((r) => r.recipe_id));
-      }),
-    );
-    if (requestId !== recipeListRequestId) return;
-    tagMatchingIds = recipeSets[0];
-    for (let i = 1; i < recipeSets.length; i++) {
-      tagMatchingIds = new Set([...tagMatchingIds].filter((id) => recipeSets[i].has(id)));
-    }
-    if (tagMatchingIds.size === 0) {
-      return displayRecipes([], requestId);
-    }
-  }
-
-  // 2. Будуємо головний запит
-  let query = supabase.from('recipes').select('*').or(statusFilter);
-
-  // 2a. Колонкові фільтри (AND між групами, OR всередині)
-  for (const group of COLUMN_GROUPS) {
-    const sel = selectedFilters[group.id];
-    if (sel?.size > 0) {
-      query = query.in(group.dbColumn, [...sel]);
-    }
-  }
-
-  // 2b. Тагові фільтри через ID-список
-  if (tagMatchingIds !== null) {
-    query = query.in('id', [...tagMatchingIds]);
-  }
-
-  const { data, error } = await query;
-  if (requestId !== recipeListRequestId) return;
-  if (error) {
-    showRecipesLoadError(error);
-    return;
-  }
-  return displayRecipes(data || [], requestId);
+function recipeFilterValues() {
+  return Object.fromEntries(Object.entries(selectedFilters).map(([field, values]) => [field, [...values]]));
 }
 
 function resetSearch() {
@@ -523,63 +436,65 @@ async function buildFilterPanel() {
   if (!panel) return;
 
   const lang = getLang();
-  const nameField = lang === 'en' ? 'name_en' : lang === 'pl' ? 'name_pl' : 'name_ua';
+  const locale = lang === 'en' || lang === 'pl' ? lang : 'ua';
+  const userId = currentUser?.id;
+  const [{ data: recipes }, { data: tags }] = await Promise.all([
+    readRecipePages(() => selectAccessibleRecipes(supabase,
+      `id,${RECIPE_CLASSIFICATION_COLUMNS},cooking_method,recipe_tags(tag_id)`, userId)),
+    supabase.from('tags').select('id,code,name_ua,name_en,name_pl,icon')
+      .eq('is_active', true).in('code', RECIPE_TAG_CODES).order('id'),
+  ]);
+  if (userId !== currentUser?.id) return;
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const counts = { meal_types: {}, dish_types: {}, cooking_method: {}, tags: {} };
+  for (const recipe of recipes || []) {
+    const selections = readRecipeClassification(recipe);
+    for (const field of ['meal_types', 'dish_types']) {
+      for (const code of selections[field]) counts[field][code] = (counts[field][code] || 0) + 1;
+    }
+    if (recipe.cooking_method) {
+      const code = recipe.cooking_method;
+      counts.cooking_method[code] = (counts.cooking_method[code] || 0) + 1;
+    }
+    for (const id of new Set((recipe.recipe_tags || []).map(link => link.tag_id))) {
+      counts.tags[id] = (counts.tags[id] || 0) + 1;
+    }
+  }
 
-  const statusFilter = user
-    ? `status.eq.published,user_id.eq.${user.id}`
-    : 'status.eq.published';
-
-  const { data: pubRecipes } = await supabase
-    .from('recipes')
-    .select('id, category, type, cooking_method')
-    .or(statusFilter);
-
-  const pubIds = (pubRecipes || []).map((r) => r.id);
-  const colCounts = { category: {}, dish_type: {}, cooking_method: {} };
-  (pubRecipes || []).forEach((r) => {
-    if (r.category)       colCounts.category[r.category]             = (colCounts.category[r.category] || 0) + 1;
-    if (r.type)           colCounts.dish_type[r.type]                = (colCounts.dish_type[r.type] || 0) + 1;
-    if (r.cooking_method) colCounts.cooking_method[r.cooking_method] = (colCounts.cooking_method[r.cooking_method] || 0) + 1;
+  const groups = COLUMN_GROUPS.map(group => ({
+    id: group.id,
+    label: t(group.labelKey),
+    options: group.options.map(option => ({ value: option.value, label: option[locale], icon: option.icon })),
+  }));
+  groups.push({
+    id: 'tags',
+    label: t('filterGroupTags'),
+    options: (tags || []).map(tag => ({
+      value: tag.id,
+      label: tag[`name_${locale}`] || tag.name_ua,
+      icon: getTagIconMarkup(tag),
+    })),
   });
 
-  const { data: tags } = await supabase
-    .from('tags')
-    .select('id, code, type, name_ua, name_en, name_pl, icon')
-    .eq('is_active', true)
-    .order('id');
+  renderFilterPanel(panel, groups, counts);
+}
 
-  const tagCounts = {};
-  if (pubIds.length > 0 && tags?.length) {
-    const { data: links } = await supabase
-      .from('recipe_tags')
-      .select('tag_id')
-      .in('recipe_id', pubIds);
-    (links || []).forEach((l) => {
-      tagCounts[l.tag_id] = (tagCounts[l.tag_id] || 0) + 1;
-    });
-  }
-
-  const tagGroups = {};
-  (tags || []).forEach((tag) => {
-    if (!tagGroups[tag.type]) tagGroups[tag.type] = [];
-    tagGroups[tag.type].push(tag);
+function renderFilterPanel(panel, groups, counts) {
+  panel.replaceChildren();
+  const resetRow = document.createElement('div');
+  resetRow.className = 'filter-reset-row';
+  resetRow.hidden = !hasActiveFilters();
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'filter-reset-btn';
+  resetBtn.textContent = t('filterReset');
+  resetBtn.addEventListener('click', () => {
+    Object.keys(selectedFilters).forEach(key => delete selectedFilters[key]);
+    _activeFilterTab = null;
+    renderFilterPanel(panel, groups, counts);
+    loadAndDisplayRecipes();
   });
-
-  panel.innerHTML = '';
-
-  const allGroups = [];
-  for (const group of COLUMN_GROUPS) {
-    allGroups.push({ id: group.id, label: t(group.labelKey), kind: 'column', group });
-  }
-  for (const type of ['dietary', 'lifestyle']) {
-    const labelKey = TAG_GROUP_LABEL_KEYS[type];
-    if (!labelKey) continue;
-    allGroups.push({ id: type, label: t(labelKey), kind: 'tag', groupTags: tagGroups[type] || [] });
-  }
+  resetRow.appendChild(resetBtn);
 
   // Рядок вкладок — ті самі класи що на путівнику продуктів
   const tabsRow = document.createElement('div');
@@ -589,88 +504,45 @@ async function buildFilterPanel() {
   const subfiltersWrapper = document.createElement('div');
   subfiltersWrapper.className = 'product-subfilters';
 
-  allGroups.forEach((groupInfo) => {
-    const selCount = selectedFilters[groupInfo.id]?.size || 0;
-    const isActive = _activeFilterTab === groupInfo.id;
-
-    // Таб-кнопка
+  groups.forEach(({ id, label, options }) => {
+    const isActive = _activeFilterTab === id;
     const tabBtn = document.createElement('button');
     tabBtn.type = 'button';
     tabBtn.className = 'product-filters__item' + (isActive ? ' is-active' : '');
-    tabBtn.textContent = selCount > 0 ? `${groupInfo.label} (${selCount})` : groupInfo.label;
+    const updateLabel = () => {
+      const count = selectedFilters[id]?.size || 0;
+      tabBtn.textContent = count ? `${label} (${count})` : label;
+    };
+    updateLabel();
 
-    // Панель підфільтрів
     const groupPanel = document.createElement('div');
     groupPanel.className = 'subfilter-group' + (isActive ? ' active' : '');
-    groupPanel.dataset.subfilter = groupInfo.id;
+    groupPanel.dataset.subfilter = id;
 
-    function buildItems() {
-      if (groupInfo.kind === 'column') {
-        const group = groupInfo.group;
-        group.options.forEach((opt) => {
-          const count = colCounts[group.id][opt.value] || 0;
-          const isChecked = selectedFilters[group.id]?.has(opt.value) || false;
-          const label = opt[lang === 'en' ? 'en' : lang === 'pl' ? 'pl' : 'ua'] || opt.ua;
-
-          const item = document.createElement('button');
-          item.type = 'button';
-          item.className = 'subfilter-item' + (isChecked ? ' is-active' : '');
-          item.innerHTML = `${opt.icon ? opt.icon + ' ' : ''}${label}${count > 0 ? ` <span style="opacity:.55;font-size:11px;font-weight:600">${count}</span>` : ''}`;
-
-          item.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (!selectedFilters[group.id]) selectedFilters[group.id] = new Set();
-            if (selectedFilters[group.id].has(opt.value)) {
-              selectedFilters[group.id].delete(opt.value);
-              if (selectedFilters[group.id].size === 0) delete selectedFilters[group.id];
-              item.classList.remove('is-active');
-            } else {
-              selectedFilters[group.id].add(opt.value);
-              item.classList.add('is-active');
-            }
-            const newSel = selectedFilters[group.id]?.size || 0;
-            tabBtn.textContent = newSel > 0 ? `${groupInfo.label} (${newSel})` : groupInfo.label;
-            resetSearch();
-            hasActiveFilters() ? applyRecipeFilters() : loadAndDisplayRecipes();
-          });
-
-          groupPanel.appendChild(item);
-        });
-      } else {
-        groupInfo.groupTags.forEach((tag) => {
-          const count = tagCounts[tag.id] || 0;
-          const isChecked = selectedFilters[groupInfo.id]?.has(tag.id) || false;
-          const tagName = tag[nameField] || tag.name_ua;
-          const tagIcon = getTagIconMarkup(tag);
-
-          const item = document.createElement('button');
-          item.type = 'button';
-          item.className = 'subfilter-item' + (isChecked ? ' is-active' : '');
-          item.innerHTML = `${tagIcon ? tagIcon + ' ' : ''}${tagName}${count > 0 ? ` <span style="opacity:.55;font-size:11px;font-weight:600">${count}</span>` : ''}`;
-
-          item.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (!selectedFilters[groupInfo.id]) selectedFilters[groupInfo.id] = new Set();
-            if (selectedFilters[groupInfo.id].has(tag.id)) {
-              selectedFilters[groupInfo.id].delete(tag.id);
-              if (selectedFilters[groupInfo.id].size === 0) delete selectedFilters[groupInfo.id];
-              item.classList.remove('is-active');
-            } else {
-              selectedFilters[groupInfo.id].add(tag.id);
-              item.classList.add('is-active');
-            }
-            const newSel = selectedFilters[groupInfo.id]?.size || 0;
-            tabBtn.textContent = newSel > 0 ? `${groupInfo.label} (${newSel})` : groupInfo.label;
-            resetSearch();
-            hasActiveFilters() ? applyRecipeFilters() : loadAndDisplayRecipes();
-          });
-
-          groupPanel.appendChild(item);
-        });
-      }
+    for (const option of options) {
+      const count = counts[id][option.value] || 0;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'subfilter-item';
+      const updatePressed = () => {
+        const checked = selectedFilters[id]?.has(option.value) || false;
+        item.classList.toggle('is-active', checked);
+        item.setAttribute('aria-pressed', String(checked));
+      };
+      updatePressed();
+      item.innerHTML = `${option.icon || ''} ${escapeHTML(option.label)}${count > 0 ? ` <span class="recipe-filter-count">${count}</span>` : ''}`;
+      item.addEventListener('click', event => {
+        event.stopPropagation();
+        const selected = selectedFilters[id] ?? (selectedFilters[id] = new Set());
+        if (selected.has(option.value)) selected.delete(option.value);
+        else selected.add(option.value);
+        updatePressed();
+        updateLabel();
+        resetRow.hidden = !hasActiveFilters();
+        loadAndDisplayRecipes();
+      });
+      groupPanel.appendChild(item);
     }
-
-    buildItems();
 
     tabBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -682,7 +554,7 @@ async function buildFilterPanel() {
       if (!isOpen) {
         groupPanel.classList.add('active');
         tabBtn.classList.add('is-active');
-        _activeFilterTab = groupInfo.id;
+        _activeFilterTab = id;
       } else {
         _activeFilterTab = null;
       }
@@ -692,25 +564,7 @@ async function buildFilterPanel() {
     subfiltersWrapper.appendChild(groupPanel);
   });
 
-  panel.appendChild(tabsRow);
-  panel.appendChild(subfiltersWrapper);
-
-  if (hasActiveFilters()) {
-    const resetRow = document.createElement('div');
-    resetRow.className = 'filter-reset-row';
-    const resetBtn = document.createElement('button');
-    resetBtn.className = 'filter-reset-btn';
-    resetBtn.type = 'button';
-    resetBtn.textContent = t('filterReset');
-    resetBtn.addEventListener('click', () => {
-      Object.keys(selectedFilters).forEach((k) => delete selectedFilters[k]);
-      _activeFilterTab = null;
-      buildFilterPanel();
-      loadAndDisplayRecipes();
-    });
-    resetRow.appendChild(resetBtn);
-    panel.appendChild(resetRow);
-  }
+  panel.append(tabsRow, resetRow, subfiltersWrapper);
 }
 
 // =============================================================
@@ -738,7 +592,7 @@ function recipeCardRating(rating, ratingCount) {
 
 function buildRecipeCard(recipe, savedRecipeIds, detailsPending = false) {
   const isSavedEntry = recipe.entry_type === 'saved';
-  const displayCategory = recipe.category ? getCategoryLabel(recipe.category) : '';
+  const classification = classificationText(recipe);
   const isSaved = savedRecipeIds.includes(recipe.id);
   const isOwn = isOwnRecipe(recipe);
 
@@ -780,6 +634,7 @@ function buildRecipeCard(recipe, savedRecipeIds, detailsPending = false) {
   </div>
   <div class="recipe-card__content">
     <h3 class="recipe-card__name">${safeName}</h3>
+    ${classification ? `<p class="recipe-card__classification">${escapeHTML(classification)}</p>` : ''}
     ${recipe.status === 'pending' ? `<div class="recipe-card__pending-badge">${t('pendingModeration')}</div>` : ''}
     ${isOwn && recipe.has_pending_update ? `<div class="recipe-card__update-badge">${iconCalendar} ${t('pendingUpdate')}</div>` : ''}
     ${isOwn && recipe.status === 'draft' && recipe.moderation_note
@@ -1216,7 +1071,11 @@ export async function openRecipeView(recipeId) {
 
   setT('view-title', name);
   setT('view-calories', formatRecipeMacroValue(recipe.kcal, 0));
-  setT('view-category', getCategoryLabel(recipe.category));
+  const classification = document.getElementById('view-classification');
+  if (classification) {
+    classification.textContent = classificationText(recipe);
+    classification.hidden = !classification.textContent;
+  }
   setT('view-proteins', formatRecipeMacroValue(recipe.protein, 0));
   setT('view-carbs', formatRecipeMacroValue(recipe.carbs, 0));
   setT('view-fats', formatRecipeMacroValue(recipe.fat, 0));
@@ -1562,7 +1421,7 @@ async function filterRecipes(query, requestId) {
   const userId = currentUser?.id;
   activeRecipeSearch = new AbortController();
   const { signal } = activeRecipeSearch;
-  const { data, error } = await searchRecipeCards(supabase, query, userId, signal);
+  const { data, error } = await searchRecipeCards(supabase, query, userId, signal, recipeFilterValues());
 
   if (signal.aborted || userId !== currentUser?.id) return;
   if (error) {
@@ -1687,6 +1546,7 @@ async function loadNewRecipes() {
       const rating = recipe.rating || 0;
       const ratingCount = Number(recipe.rating_count) || 0;
       const safeName = escapeHTML(name);
+      const classification = classificationText(recipe);
 
       const item = document.createElement('div');
       item.className = `new-recipe-item${isOwn ? ' new-recipe-item--own' : ''}`;
@@ -1694,8 +1554,7 @@ async function loadNewRecipes() {
         <div class="new-recipe-item__info">
           <div class="new-recipe-item__name">${safeName}${isOwn ? ` <span style="font-size:11px;opacity:.7;">(${t('ownBadge')})</span>` : ''}</div>
           <div class="new-recipe-item__meta">
-            <span>${recipe.category ? getCategoryLabel(recipe.category) : ''}</span>
-            <span>·</span>
+            ${classification ? `<span>${escapeHTML(classification)} ·</span>` : ''}
             <span>${formatTimeAgo(recipe.created_at)}</span>
           </div>
         </div>
