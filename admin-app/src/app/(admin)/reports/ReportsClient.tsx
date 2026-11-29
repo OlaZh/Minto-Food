@@ -39,7 +39,6 @@ type ReportRecipe = {
   image: string | null
   status: string
   user_id: string | null
-  category: string | null
   author: ReportAuthor | null
 }
 

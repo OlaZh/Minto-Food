@@ -9,6 +9,7 @@ import ModerationReasonDialog, { type ModerationReason } from '@/components/mode
 import { approveRecipe, rejectRecipe, banUser, addStrike, clearImageFlag, rejectImage } from '@/app/actions/moderation'
 import { detectFlags } from '@/lib/autoFlag'
 import { RECIPE_STATUS_LABELS } from '@/lib/recipe-status'
+import { recipeClassificationLabels, type RecipeClassification } from '@/lib/recipe-classification'
 import AutoFlagBadges from '@/components/moderation/AutoFlagBadges'
 import { DownloadRecipeImage } from '@/components/recipes/ImageUpload'
 import { MODERATION_FILTERS, moderationHref, type ModerationFilter } from './filters'
@@ -24,7 +25,7 @@ type ModerationAuthor = {
   report_count: number
 }
 
-type ModerationRecipe = {
+type ModerationRecipe = RecipeClassification & {
   id: string
   slug: string | null
   name_ua: string | null
@@ -32,7 +33,6 @@ type ModerationRecipe = {
   image: string | null
   status: string
   created_at: string | null
-  category: string | null
   kcal: number | null
   steps: unknown
   is_public: boolean | null
@@ -119,6 +119,7 @@ export default function ModerationClient({
 
           const flags = detectFlags(recipe)
           const status = RECIPE_STATUS_LABELS[recipe.status]
+          const classification = recipeClassificationLabels(recipe, 'ua').join(' · ')
           // A private recipe may be reviewed and edited, but it must not be
           // published until an admin explicitly makes it public. This also
           // protects imported rows that are missing ingredients/steps.
@@ -157,11 +158,9 @@ export default function ModerationClient({
                         title="Переглянути як користувач"
                       >↗</a>
                     )}
-                    {recipe.category && (
-                      <span className="text-xs bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">{recipe.category}</span>
-                    )}
                   </div>
                   <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5 text-xs text-gray-400">
+                    {classification && <span>{classification}</span>}
                     {author && (
                       <span>
                         Автор: <b className="text-gray-700">{author.full_name ?? '—'}</b>

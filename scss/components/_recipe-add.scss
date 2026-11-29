@@ -433,3 +433,60 @@
     }
   }
 }
+
+.recipe-classification-field {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    padding: 0;
+    margin-bottom: 6px;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+}
+
+.recipe-classification-picker {
+  summary {
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    > span:first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  &[open] summary .arrow {
+    transform: rotate(225deg);
+  }
+
+  &__options {
+    max-height: 12rem;
+    overflow-y: auto;
+    padding: 4px;
+    margin-top: 4px;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface);
+  }
+
+  &__option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    cursor: pointer;
+
+    input {
+      flex: none;
+      accent-color: var(--color-accent);
+    }
+  }
+}

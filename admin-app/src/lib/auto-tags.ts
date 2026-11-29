@@ -7,8 +7,8 @@ interface TagRule {
 
 interface TagContext {
   ingredientNames: string[]
-  category: string
-  type: string
+  mealTypes: string[]
+  dishTypes: string[]
   cookingMethod: string
   hasIngredients: boolean
 }
@@ -70,10 +70,10 @@ const RULES: TagRule[] = [
   { code: 'raw',      test: c => c.cookingMethod === 'fresh' },
 
   // Meal type
-  { code: 'breakfast', test: c => c.category === 'breakfast' || hasIngredient(c.ingredientNames, ['pancake','млинц','oatmeal','вівсянка','вівсян','granola','гранол','waffle','вафл']) },
-  { code: 'soup',      test: c => c.type === 'soup' },
-  { code: 'salad',     test: c => c.type === 'salad' },
-  { code: 'dessert',   test: c => c.category === 'dessert' || hasIngredient(c.ingredientNames, ['chocolate','шоколад','cacao','какао','sugar','цукор','vanilla','ваніль']) },
+  { code: 'breakfast', test: c => c.mealTypes.includes('breakfast') || hasIngredient(c.ingredientNames, ['pancake','млинц','oatmeal','вівсянка','вівсян','granola','гранол','waffle','вафл']) },
+  { code: 'soup',      test: c => c.dishTypes.includes('soup') },
+  { code: 'salad',     test: c => c.dishTypes.includes('salad') },
+  { code: 'dessert',   test: c => c.dishTypes.includes('dessert') || hasIngredient(c.ingredientNames, ['chocolate','шоколад','cacao','какао','sugar','цукор','vanilla','ваніль']) },
 
   // Nutrition flags (decided by ingredient types — simple heuristics)
   { code: 'high_protein', test: c => hasIngredient(c.ingredientNames, ['chicken','курка','beef','яловичина','turkey','індичка','tuna','тунець','protein','протеїн','whey','яйц','egg','сир кисломолочний','cottage']) },
@@ -86,15 +86,15 @@ const RULES: TagRule[] = [
 
 export function generateRecipeTags(
   ingredients: IngredientRow[],
-  category: string,
-  type: string,
+  mealTypes: string[],
+  dishTypes: string[],
   cookingMethod: string
 ): string[] {
   const ingredientNames = ingredients.map(i => i.product_name).filter(name => name.trim().length > 0)
   const ctx: TagContext = {
     ingredientNames,
-    category,
-    type,
+    mealTypes,
+    dishTypes,
     cookingMethod,
     hasIngredients: ingredientNames.length > 0,
   }

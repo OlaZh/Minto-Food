@@ -5,18 +5,18 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import ActionButton from '@/components/moderation/ActionButton'
 import { restoreRecipe, purgeRecipe, restoreProduct, purgeProduct } from '@/app/actions/moderation'
+import { recipeClassificationLabels, type RecipeClassification } from '@/lib/recipe-classification'
 
 type ArchiveAuthor = {
   full_name: string | null
 }
 
-type ArchivedRecipe = {
+type ArchivedRecipe = RecipeClassification & {
   id: string
   name_ua: string | null
   name_en: string | null
   image: string | null
   deleted_at: string | null
-  category: string | null
   author: ArchiveAuthor | null
 }
 
@@ -81,6 +81,7 @@ export default function ArchiveClient({ tab, recipes, products }: ArchiveClientP
           <div className="divide-y divide-gray-100">
             {recipes.map(recipe => {
               const name = recipe.name_ua || recipe.name_en || 'Без назви'
+              const classification = recipeClassificationLabels(recipe, 'ua').join(' · ')
               return (
                 <div key={recipe.id} className="px-4 md:px-8 py-4 hover:bg-gray-50">
                   <div className="flex items-start gap-3">
@@ -94,7 +95,7 @@ export default function ArchiveClient({ tab, recipes, products }: ArchiveClientP
                       <p className="text-sm font-medium opacity-70">{name}</p>
                       <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5 text-xs text-gray-400">
                         {recipe.author && <span>{recipe.author.full_name ?? '—'}</span>}
-                        {recipe.category && <span>{recipe.category}</span>}
+                        {classification && <span>{classification}</span>}
                         <span className="text-red-500" suppressHydrationWarning>
                           Видалено: {recipe.deleted_at?.slice(0, 10)}
                         </span>

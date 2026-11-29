@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient.js';
 import { RECIPE_FILTER_GROUPS } from './recipe-classification.js';
+import { readRecipeClassification } from './recipe-classification-values.js';
 import { requireAuth } from './auth.js';
 import {
   initIngredientBuilder,
@@ -171,6 +172,49 @@ function updateNutritionNoteOnly(kcalForNote) {
     : t('rmRawNote');
 }
 
+function createClassificationPicker(groupId) {
+  const group = RECIPE_FILTER_GROUPS.find(option => option.id === groupId);
+  const lang = getLang();
+  const locale = lang === 'en' || lang === 'pl' ? lang : 'ua';
+  return `<fieldset class="form-group recipe-classification-field">
+    <legend>${t(group.labelKey)} (${t('rmOptional')})</legend>
+    <details class="recipe-classification-picker" data-classification="${groupId}" name="recipe-classification">
+      <summary class="custom-select__trigger"><span>${t('rmNotSelected')}</span><span class="arrow" aria-hidden="true"></span></summary>
+      <div class="recipe-classification-picker__options">
+        ${group.options.map(option => `<label class="recipe-classification-picker__option">
+          <input type="checkbox" value="${option.value}">
+          <span>${option[locale]}</span>
+        </label>`).join('')}
+      </div>
+    </details>
+  </fieldset>`;
+}
+
+function updateClassificationSummary(picker) {
+  const labels = [...picker.querySelectorAll('input:checked')].map(input => input.nextElementSibling.textContent);
+  const label = labels.join(', ') || t('rmNotSelected');
+  const summary = picker.querySelector('summary span');
+  summary.textContent = label;
+  summary.title = label;
+}
+
+function selectedRecipeClassification() {
+  return Object.fromEntries(['meal_types', 'dish_types'].map(field => [
+    field,
+    [...recipeModalInstance.querySelectorAll(`[data-classification="${field}"] input:checked`)].map(input => input.value),
+  ]));
+}
+
+function setRecipeClassification(recipe = {}) {
+  const selected = readRecipeClassification(recipe);
+  recipeModalInstance?.querySelectorAll('[data-classification]').forEach(picker => {
+    const values = selected[picker.dataset.classification];
+    picker.querySelectorAll('input').forEach(input => { input.checked = values.includes(input.value); });
+    picker.open = false;
+    updateClassificationSummary(picker);
+  });
+}
+
 function createOptionalClassificationSelect(groupId, inputId) {
   const group = RECIPE_FILTER_GROUPS.find(group => group.id === groupId);
   const lang = getLang();
@@ -271,29 +315,8 @@ function createRecipeModalHTML() {
                 <input type="number" id="rm-total-weight" min="1" step="1" placeholder="Наприклад, 850" data-i18n-placeholder="rmTotalWeightPlaceholder" />
               </div>
 
-              <div class="form-group">
-                <label data-i18n="category">Категорія</label>
-                <div class="custom-select" id="rm-category-select">
-                  <div class="custom-select__trigger">
-                    <span data-i18n="filterLunch">Обід</span>
-                    <div class="arrow"></div>
-                  </div>
-                  <div class="custom-select__options">
-                    <span class="custom-select__option" data-value="breakfast" data-i18n="filterBreakfast">Сніданок</span>
-                    <span class="custom-select__option selected" data-value="lunch" data-i18n="filterLunch">Обід</span>
-                    <span class="custom-select__option" data-value="dinner" data-i18n="filterDinner">Вечеря</span>
-                    <span class="custom-select__option" data-value="snack" data-i18n="filterSnack">Перекус</span>
-                    <span class="custom-select__option" data-value="dessert" data-i18n="filterDessert">Десерт</span>
-                    <span class="custom-select__option" data-value="drinks" data-i18n="filterDrinks">Напої</span>
-                    <span class="custom-select__option" data-value="bakery" data-i18n="filterBakery">Випічка</span>
-                    <span class="custom-select__option" data-value="fast" data-i18n="filterFast">Швидкі рецепти</span>
-                    <span class="custom-select__option" data-value="no_power" data-i18n="filterNoPower">Без світла</span>
-                  </div>
-                </div>
-                <input type="hidden" id="rm-category" value="lunch" />
-              </div>
-
-              ${createOptionalClassificationSelect('dish_type', 'rm-type')}
+              ${createClassificationPicker('meal_types')}
+              ${createClassificationPicker('dish_types')}
               ${createOptionalClassificationSelect('cooking_method', 'rm-cooking-method')}
 
               <div class="preview-form__recipe-body">
@@ -488,8 +511,9 @@ export async function initRecipeModal() {
 
   initVisibilityToggle();
   bindIngredientBuilder();
-  initCustomSelect('rm-category-select', 'rm-category');
-  initCustomSelect('rm-type-select', 'rm-type');
+  recipeModalInstance.querySelectorAll('[data-classification]').forEach(picker => {
+    picker.addEventListener('change', () => updateClassificationSummary(picker));
+  });
   initCustomSelect('rm-cooking-method-select', 'rm-cooking-method');
   initSelectsGlobalListener();
 
@@ -507,8 +531,7 @@ function savePendingRecipeDraft() {
     name_ua: document.getElementById('rm-name')?.value ?? '',
     steps: document.getElementById('rm-steps')?.value ?? '',
     total_weight: document.getElementById('rm-total-weight')?.value ?? '',
-    category: document.getElementById('rm-category')?.value ?? '',
-    type: document.getElementById('rm-type')?.value ?? '',
+    ...selectedRecipeClassification(),
     cooking_method: document.getElementById('rm-cooking-method')?.value ?? '',
     image: document.getElementById('rm-image-url')?.value ?? '',
     ingredients: getIngredientsText(),
@@ -560,8 +583,7 @@ async function restorePendingRecipeDraft() {
   setInputVal('rm-steps', draft.steps);
   autoResizeTextarea(document.getElementById('rm-steps'));
   setInputVal('rm-total-weight', draft.total_weight);
-  setRecipeSelectValue('rm-category-select', 'rm-category', draft.category ?? 'lunch');
-  setRecipeSelectValue('rm-type-select', 'rm-type', draft.type || '');
+  setRecipeClassification(draft);
   setRecipeSelectValue('rm-cooking-method-select', 'rm-cooking-method', draft.cooking_method || '');
   setInputVal('rm-image-url', draft.image);
   updateImagePreview();
@@ -635,8 +657,7 @@ function resetRecipeForm() {
   document.getElementById('rm-original')?.replaceChildren();
   const form = document.getElementById('recipe-modal-form');
   if (form) form.reset();
-  setSelectValue('rm-category-select', 'rm-category', 'lunch');
-  setSelectValue('rm-type-select', 'rm-type', '');
+  setRecipeClassification();
   setSelectValue('rm-cooking-method-select', 'rm-cooking-method', '');
 
   clearIngredients();
@@ -671,8 +692,7 @@ async function showRecipeForm(data = null) {
     setInputVal('rm-steps', data.steps);
     autoResizeTextarea(document.getElementById('rm-steps'));
     setInputVal('rm-total-weight', data.total_weight);
-    setRecipeSelectValue('rm-category-select', 'rm-category', data.category || '');
-    setRecipeSelectValue('rm-type-select', 'rm-type', data.type || '');
+    setRecipeClassification(data);
     setRecipeSelectValue('rm-cooking-method-select', 'rm-cooking-method', data.cooking_method || '');
     setInputVal('rm-image-url', data.image);
     updateImagePreview();
@@ -832,8 +852,7 @@ async function saveRecipe() {
     carbs: parseFloat(displayedNutrition.carbs.toFixed(1)) || 0,
     fiber: parseFloat(displayedNutrition.fiber.toFixed(1)) || 0,
     total_weight: totalWeightVal,
-    category: document.getElementById('rm-category')?.value,
-    type: document.getElementById('rm-type')?.value || null,
+    ...selectedRecipeClassification(),
     cooking_method: document.getElementById('rm-cooking-method')?.value || null,
     ingredients: getIngredientsText(),
     steps: stepsVal,

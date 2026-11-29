@@ -4,22 +4,34 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '../node_modules/.cache/recipe-media-qa/node_modules/@electric-sql/pglite/dist/index.js';
 import { RECIPE_FILTER_GROUPS } from '../js/recipe-classification.js';
-import { RECIPE_TYPES, RECIPE_CATEGORIES, COOKING_METHODS, RECIPE_CUISINES } from '../admin-app/src/lib/types.ts';
+import { DISH_TYPES, MEAL_TYPES, RECIPE_TAG_CODES, readRecipeClassification, recipeClassificationLabels } from '../js/recipe-classification-values.js';
+import { COOKING_METHODS } from '../admin-app/src/lib/types.ts';
 import { generateRecipeTags } from '../admin-app/src/lib/auto-tags.ts';
 
 let passed = 0;
 async function check(name, fn) { await fn(); passed++; console.log('PASS ' + name); }
-await check('site and admin use identical dish types and cooking methods', () => {
-  for (const [group, admin] of [['dish_type', RECIPE_TYPES], ['cooking_method', COOKING_METHODS]]) {
-    assert.deepEqual(RECIPE_FILTER_GROUPS.find(g => g.id === group).options.map(o => ({ value: o.value, label: o.ua })), admin);
+await check('four meals, sixteen dish types, eight methods and seventeen tags in three locales', () => {
+  for (const [group, options, count] of [
+    ['meal_types', MEAL_TYPES, 4], ['dish_types', DISH_TYPES, 16], ['cooking_method', COOKING_METHODS, 8],
+  ]) {
+    const site = RECIPE_FILTER_GROUPS.find(item => item.id === group).options;
+    assert.equal(new Set(site.map(option => option.value)).size, count);
+    assert.deepEqual(site.map(option => [option.value, option.ua]), options.map(option => [option.value, option.ua ?? option.label]));
+    assert.ok(site.every(option => option.ua && option.en && option.pl));
   }
-  const categories = RECIPE_FILTER_GROUPS.find(g => g.id === 'category').options.map(o => o.value);
-  assert.ok(categories.every(value => RECIPE_CATEGORIES.some(o => o.value === value)));
-  assert.ok(!RECIPE_CATEGORIES.some(o => o.value === 'salad'));
-  assert.ok(!RECIPE_CUISINES.some(cuisine => RECIPE_CATEGORIES.some(category => category.value === cuisine.value)));
+  assert.equal(new Set(RECIPE_TAG_CODES).size, 17);
+  assert.deepEqual(recipeClassificationLabels({ meal_types: ['snack'], dish_types: ['bakery'] }, 'pl'), ['Przekąska', 'Wypieki']);
+});
+await check('legacy drafts support both sources and do not repopulate explicitly cleared values', () => {
+  assert.deepEqual(readRecipeClassification({ category: 'dessert', type: 'casserole' }), {
+    meal_types: [], dish_types: ['casserole', 'dessert'],
+  });
+  assert.deepEqual(readRecipeClassification({ category: 'dinner', type: 'smoothie', meal_types: [], dish_types: [] }), {
+    meal_types: [], dish_types: [],
+  });
 });
 await check('automatic dietary suggestions use the tag codes understood by the catalogue', () => {
-  const tags = generateRecipeTags([{ product_id: 1, product_name: 'chicken', quantity: 100, unit: 'g' }], 'lunch', 'salad', 'fresh');
+  const tags = generateRecipeTags([{ product_id: 1, product_name: 'chicken', quantity: 100, unit: 'g' }], ['lunch'], ['salad'], 'fresh');
   assert.ok(tags.includes('high_protein'));
   assert.ok(tags.includes('low_carb'));
   assert.ok(tags.includes('gluten_free'));
@@ -41,7 +53,8 @@ try {
     CREATE TABLE recipes(id integer PRIMARY KEY,user_id uuid,name_ua text,kcal numeric,protein numeric,
       fat numeric,carbs numeric,fiber numeric,total_weight numeric,category text,type text,cooking_method text,
       ingredients text,steps text,is_public boolean,status text,has_pending_update boolean DEFAULT false,
-      is_image_flagged boolean DEFAULT false,image_nsfw_score numeric,image_moderated_at timestamptz,deleted_at timestamptz);
+      is_image_flagged boolean DEFAULT false,image_nsfw_score numeric,image_moderated_at timestamptz,deleted_at timestamptz,
+      entry_type text NOT NULL DEFAULT 'manual',name_en text,image text);
     CREATE TABLE recipe_pending_updates(recipe_id integer,user_id uuid,changes jsonb);
     INSERT INTO recipes(id,user_id,category,type,cooking_method,name_ua,status) VALUES
       (1,'${owner}','ukrainian','soup','boiled','Original','published'),
@@ -110,6 +123,143 @@ try {
     assert.deepEqual(await snapshot(), before);
     assert.equal((await db.query("SELECT pg_get_functiondef('stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)'::regprocedure) AS body")).rows[0].body, definition);
     await assert.rejects(db.query('SELECT cuisine FROM recipes'), /does not exist/);
+  });
+
+  await db.exec(sql);
+  const readSql = path => readFile(new URL(`../supabase/${path}.sql`, import.meta.url), 'utf8');
+  const columns = await readSql('migrations/20261129_1400_recipe_classification_columns');
+  const backfill = await readSql('migrations/20261129_1405_recipe_classification_backfill');
+  const revertBackfill = await readSql('migrations/20261129_1405_recipe_classification_backfill_rollback');
+  const revertColumns = await readSql('migrations/20261129_1400_recipe_classification_columns_rollback');
+  const classification = id => db.query('SELECT meal_types, dish_types FROM recipes WHERE id=$1', [id]).then(result => result.rows[0]);
+  await db.exec(`
+    CREATE TABLE tags(id serial PRIMARY KEY, code text UNIQUE, type text, name_ua text, name_en text, name_pl text, icon text, is_active boolean);
+    CREATE TABLE recipe_tags(recipe_id integer REFERENCES recipes, tag_id integer REFERENCES tags, PRIMARY KEY(recipe_id, tag_id));
+    CREATE TABLE product_recipe(recipe_id integer REFERENCES recipes, ingredient_id integer);
+    INSERT INTO recipes(id,user_id,name_ua,category,type,status,is_public) VALUES
+      (9,'${owner}','Яєчня','breakfast','omelet','published',true),
+      (10,'${owner}','Сирна запіканка','dessert','casserole','published',true),
+      (11,'${owner}','Чай з медом','drinks','smoothie','published',true),
+      (12,'${owner}','Швидкий суп','fast','soup','published',true),
+      (13,'${owner}','Сендвіч','no_power','sandwich','draft',false),
+      (14,'${owner}','Хліб','bakery','','published',true),
+      (15,'${owner}','Піца?','combo','dish','published',true),
+      (16,'${owner}','Без класифікації','dessert','porridge','draft',false);
+    INSERT INTO product_recipe VALUES (11,123);
+    UPDATE recipes SET name_en='Tea with honey', image='tea.webp', kcal=42 WHERE id=11;
+    ALTER TABLE recipes ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE recipe_tags ENABLE ROW LEVEL SECURITY;
+    GRANT SELECT ON recipes, tags, recipe_tags TO anon, authenticated;
+    CREATE POLICY public_recipes ON recipes FOR SELECT TO anon, authenticated
+      USING (status='published' AND is_public AND deleted_at IS NULL);
+    CREATE POLICY own_recipes ON recipes FOR SELECT TO authenticated
+      USING (user_id = NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid);
+    CREATE POLICY visible_recipe_tags ON recipe_tags FOR SELECT TO anon, authenticated
+      USING (EXISTS (SELECT 1 FROM recipes WHERE id=recipe_id));
+  `);
+  await db.exec(await readSql('migrations/20260518_1400_tags_taxonomy'));
+  await db.exec("INSERT INTO recipe_tags SELECT 13,id FROM tags WHERE code IN ('no_power','budget');");
+
+  await check('preflight identifies uncertain classifications while leaving recipes intact', async () => {
+    const original = await snapshot();
+    const preflight = await db.exec(await readSql('preflight/20261129_recipe_classification_preflight'));
+    const review = preflight.find(result => result.fields.some(field => field.name === 'unknown_type')).rows;
+    assert.ok(review.some(row => row.id === 15 && row.unknown_category && row.unknown_type));
+    assert.deepEqual(await snapshot(), original);
+  });
+
+  await db.exec(columns);
+  await db.exec("UPDATE recipes SET meal_types='{}', dish_types='{}' WHERE id=16;");
+  await check('backfill preserves both exact dish sources, explicit empty choices and existing relations', async () => {
+    const original = await snapshot();
+    await db.exec(backfill);
+    assert.deepEqual(await classification(9), { meal_types: ['breakfast'], dish_types: ['egg_dishes'] });
+    assert.deepEqual(await classification(10), { meal_types: [], dish_types: ['casserole', 'dessert'] });
+    assert.deepEqual(await classification(11), { meal_types: [], dish_types: ['drinks'] });
+    assert.deepEqual(await classification(14), { meal_types: [], dish_types: ['bakery'] });
+    assert.deepEqual(await classification(15), { meal_types: [], dish_types: [] });
+    assert.deepEqual(await classification(16), { meal_types: [], dish_types: [] });
+    assert.deepEqual(await snapshot(), original);
+    assert.deepEqual((await db.query('SELECT name_en,image,kcal FROM recipes WHERE id=11')).rows[0], {
+      name_en: 'Tea with honey', image: 'tea.webp', kcal: '42',
+    });
+    assert.deepEqual((await db.query('SELECT ingredient_id FROM product_recipe WHERE recipe_id=11')).rows, [{ ingredient_id: 123 }]);
+    assert.deepEqual((await db.query('SELECT recipe_id, code FROM recipe_tags JOIN tags ON tag_id=id ORDER BY recipe_id,code')).rows, [
+      { recipe_id: 12, code: 'quick' }, { recipe_id: 13, code: 'budget' }, { recipe_id: 13, code: 'no_power' },
+    ]);
+    const checks = await db.exec(await readSql('checks/recipe_classification_v2_postflight'));
+    assert.ok(checks.some(result => result.rows[0]?.classification_mismatches === 0));
+    assert.ok(checks.some(result => result.rows[0]?.expected_public_tag_links === 1));
+    assert.ok(checks.some(result => result.rows[0]?.visible_public_tag_links === 1));
+  });
+
+  await check('meal and dish lists combine with an OR tag group without duplicates or private rows', async () => {
+    await db.transaction(async tx => {
+      await tx.exec(`
+        UPDATE recipes SET meal_types='{breakfast,lunch}', dish_types='{soup,egg_dishes}' WHERE id=12;
+        UPDATE recipes SET meal_types='{lunch}', dish_types='{soup}' WHERE id=13;
+        INSERT INTO recipe_tags SELECT 12,id FROM tags WHERE code='budget';
+        SET LOCAL ROLE anon;
+      `);
+      const { rows } = await tx.query(`
+        SELECT r.id FROM recipes AS r
+        WHERE r.meal_types && ARRAY['breakfast', 'lunch']
+          AND r.dish_types && ARRAY['soup', 'egg_dishes']
+          AND EXISTS (SELECT 1 FROM recipe_tags AS rt JOIN tags AS t ON t.id=rt.tag_id
+                      WHERE rt.recipe_id=r.id AND t.code IN ('quick', 'budget'))
+        ORDER BY r.id`);
+      assert.deepEqual(rows, [{ id: 12 }]);
+      assert.deepEqual((await tx.query('SELECT recipe_id FROM recipe_tags WHERE recipe_id=13')).rows, []);
+      await tx.rollback();
+    });
+  });
+
+  await check('published edits persist multiple selections and keep text changes in moderation', async () => {
+    await db.exec('SET ROLE service_role;');
+    await assert.rejects(rpc(10, other, { dish_types: ['pizza'] }), /forbidden/);
+    await assert.rejects(rpc(10, owner, { dish_types: ['pizza','pizza'] }), /recipes_dish_types_valid/);
+    await rpc(10, owner, { meal_types: ['breakfast','snack'], dish_types: ['dessert','casserole'] }, { steps: 'Review these steps' });
+    await db.exec('RESET ROLE;');
+    await db.exec(columns);
+    await db.exec(backfill);
+    assert.deepEqual(await classification(10), { meal_types: ['breakfast','snack'], dish_types: ['dessert','casserole'] });
+    assert.equal((await db.query('SELECT changes FROM recipe_pending_updates WHERE recipe_id=10')).rows[0].changes.steps, 'Review these steps');
+    await assert.rejects(db.exec(revertBackfill), /Preserve new data/);
+    await db.exec("ROLLBACK; UPDATE recipes SET meal_types='{}', dish_types='{casserole,dessert}' WHERE id=10;");
+  });
+
+  await check('older forms still map exact legacy fields and cannot erase a newer multi-selection', async () => {
+    await db.transaction(async tx => {
+      await tx.exec(`
+        INSERT INTO recipes(id,category,type) VALUES (21,'fast','pasta');
+        UPDATE recipes SET category='lunch',type='omelet' WHERE id=21;
+        UPDATE recipes SET meal_types='{breakfast,lunch}', dish_types='{pasta,egg_dishes}' WHERE id=21;
+        UPDATE recipes SET category='no_power',type='smoothie' WHERE id=21;
+        UPDATE recipes SET category='lunch' WHERE id=21;
+        UPDATE recipes SET category='no_power' WHERE id=21;
+        INSERT INTO recipes(id,entry_type,category,type) VALUES (22,'saved','fast','salad');
+        INSERT INTO recipes(id,category,type,meal_types,dish_types) VALUES (23,NULL,NULL,'{snack}','{pizza,bakery}');
+      `);
+      const { rows } = await tx.query('SELECT id,meal_types,dish_types FROM recipes WHERE id>20 ORDER BY id');
+      assert.deepEqual(rows, [
+        { id: 21, meal_types: ['breakfast','lunch'], dish_types: ['pasta','egg_dishes'] },
+        { id: 22, meal_types: [], dish_types: [] },
+        { id: 23, meal_types: ['snack'], dish_types: ['pizza','bakery'] },
+      ]);
+      assert.deepEqual((await tx.query('SELECT code FROM tags JOIN recipe_tags ON tag_id=id WHERE recipe_id=21 ORDER BY code')).rows,
+        [{ code: 'no_power' }, { code: 'quick' }]);
+      await tx.rollback();
+    });
+  });
+
+  await check('two-phase rollback restores every original link and refuses to drop pre-backfill choices', async () => {
+    await db.exec(revertBackfill);
+    assert.deepEqual(await classification(9), { meal_types: null, dish_types: null });
+    assert.deepEqual((await db.query('SELECT recipe_id FROM recipe_tags ORDER BY recipe_id')).rows, [{ recipe_id: 13 }, { recipe_id: 13 }]);
+    await assert.rejects(db.exec(revertColumns), /New classification data exists/);
+    await db.exec('ROLLBACK; UPDATE recipes SET meal_types=NULL, dish_types=NULL WHERE id=16;');
+    await db.exec(revertColumns);
+    await assert.rejects(db.query('SELECT meal_types FROM recipes'), /does not exist/);
   });
 } finally { await db.close(); }
 console.log(`${passed} checks passed`);
