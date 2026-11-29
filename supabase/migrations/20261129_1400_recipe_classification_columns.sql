@@ -10,12 +10,15 @@ DECLARE
   target regprocedure := to_regprocedure(
     'public.stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)'
   );
+  prior_digest constant text := 'd81b67605ee28b2a45dbf89542cef668';
+  updated_digest constant text := 'b099137271441c9b3b56d7972be3e165';
   body_digest text;
 BEGIN
-  -- Supabase SQL Editor can preserve CRLF when the function is pasted.
-  SELECT md5(replace(prosrc, E'\r\n', E'\n')) INTO body_digest
+  -- Ignore line endings and whitespace at the edges of lines. Keep the line breaks and SQL text.
+  SELECT md5(btrim(regexp_replace(replace(prosrc, E'\r\n', E'\n'),
+    '^[[:blank:]]+|[[:blank:]]+$', '', 'gn'), E'\n')) INTO body_digest
   FROM pg_proc WHERE oid = target AND prokind = 'f' AND prosecdef;
-  IF body_digest IS NULL OR body_digest NOT IN ('1dd12ac1c15760e2fe6891a9202244b0', '9a6dfb76aaec954e40e33252240c95ea') THEN
+  IF body_digest IS NULL OR body_digest NOT IN (prior_digest, updated_digest) THEN
     RAISE EXCEPTION 'stage_recipe_update differs from the reviewed definition';
   END IF;
   IF has_function_privilege('anon', target::oid, 'EXECUTE')
@@ -24,7 +27,7 @@ BEGIN
     RAISE EXCEPTION 'stage_recipe_update permissions differ from the reviewed definition';
   END IF;
 
-  IF body_digest = '9a6dfb76aaec954e40e33252240c95ea' THEN
+  IF body_digest = updated_digest THEN
     IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.recipes'::regclass
         AND conname IN ('recipes_meal_types_valid', 'recipes_dish_types_valid')) <> 2 THEN
       RAISE EXCEPTION 'Recipe classification constraints differ from the reviewed definition';
@@ -128,6 +131,29 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- Reassert the reviewed roles after replacement, including on databases with DDL event triggers.
+REVOKE EXECUTE ON FUNCTION public.stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)
+  TO service_role;
+
+  SELECT md5(btrim(regexp_replace(replace(prosrc, E'\r\n', E'\n'),
+    '^[[:blank:]]+|[[:blank:]]+$', '', 'gn'), E'\n')) INTO body_digest
+  FROM pg_proc WHERE oid = target AND prokind = 'f' AND prosecdef;
+  IF body_digest IS DISTINCT FROM updated_digest THEN
+    RAISE EXCEPTION 'stage_recipe_update body differs after replacement'
+      USING DETAIL = format('Expected %s, found %s', updated_digest, coalesce(body_digest, 'NULL'));
+  END IF;
+  IF has_function_privilege('anon', target::oid, 'EXECUTE')
+     OR has_function_privilege('authenticated', target::oid, 'EXECUTE')
+     OR NOT has_function_privilege('service_role', target::oid, 'EXECUTE') THEN
+    RAISE EXCEPTION 'stage_recipe_update execution permissions differ after replacement'
+      USING DETAIL = format('anon=%s, authenticated=%s, service_role=%s',
+        has_function_privilege('anon', target::oid, 'EXECUTE'),
+        has_function_privilege('authenticated', target::oid, 'EXECUTE'),
+        has_function_privilege('service_role', target::oid, 'EXECUTE'));
+  END IF;
 
 END
 $migration$;

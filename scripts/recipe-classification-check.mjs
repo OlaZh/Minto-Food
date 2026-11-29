@@ -48,6 +48,12 @@ const baseline = await readFile(new URL('../supabase/migrations/20260724_1000_im
 const oldRpc = baseline.slice(baseline.indexOf('CREATE OR REPLACE FUNCTION stage_recipe_update(')).split('\n$$;')[0] + '\n$$;';
 const snapshot = () => db.query('SELECT id,category,type,cooking_method FROM recipes ORDER BY id').then(r => r.rows);
 const rpc = (id, user, direct, pending = {}) => db.query('SELECT public.stage_recipe_update($1,$2,$3::jsonb,$4::jsonb)', [id, user, JSON.stringify(direct), JSON.stringify(pending)]);
+const rpcPermissions = () => db.query(`SELECT
+  has_function_privilege('anon', 'stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)', 'EXECUTE') AS anon,
+  has_function_privilege('authenticated', 'stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)', 'EXECUTE') AS authenticated,
+  has_function_privilege('service_role', 'stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)', 'EXECUTE') AS service`
+).then(result => result.rows[0]);
+const serviceOnly = { anon: false, authenticated: false, service: true };
 try {
   await db.exec(`
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -82,11 +88,7 @@ try {
     assert.equal(rows[5].category, 'salad');
   });
   await check('only the save service can execute the published-edit RPC', async () => {
-    const row = (await db.query(`SELECT
-      has_function_privilege('anon','stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)','EXECUTE') AS anon,
-      has_function_privilege('authenticated','stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)','EXECUTE') AS authenticated,
-      has_function_privilege('service_role','stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)','EXECUTE') AS service`)).rows[0];
-    assert.deepEqual(row, { anon: false, authenticated: false, service: true });
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
     await db.exec(`SELECT set_config('request.jwt.claims','{"role":"service_role"}',false); SET ROLE service_role;`);
     await assert.rejects(rpc(1, other, { type: 'salad' }), /forbidden/);
   });
@@ -176,11 +178,38 @@ try {
     assert.deepEqual(await snapshot(), original);
   });
 
-  await check('the schema migration accepts the reviewed Supabase RPC with CRLF line endings', async () => {
+  await db.exec(`
+    CREATE FUNCTION fixture_regrant_stage_execute() RETURNS event_trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM pg_event_trigger_ddl_commands()
+        WHERE classid = 'pg_proc'::regclass
+          AND objid = 'stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)'::regprocedure
+      ) THEN
+        GRANT EXECUTE ON FUNCTION stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)
+          TO anon, authenticated;
+      END IF;
+    END;
+    $$;
+    CREATE EVENT TRIGGER fixture_regrant_stage_execute ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION')
+      EXECUTE FUNCTION fixture_regrant_stage_execute();
+  `);
+  await check('schema migration rejects changed function code and rolls back its fields', async () => {
+    const changed = columns.replace("RAISE EXCEPTION 'forbidden'", "RAISE EXCEPTION 'changed code'");
+    assert.notEqual(changed, columns);
+    await assert.rejects(db.exec(changed), /stage_recipe_update body differs after replacement/);
+    await db.exec('ROLLBACK;');
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
+    await assert.rejects(db.query('SELECT meal_types FROM recipes'), /does not exist/);
+  });
+  await check('schema migration accepts pasted formatting and restores service-only execution', async () => {
     const { rows } = await db.query(`SELECT md5(prosrc) AS digest FROM pg_proc
       WHERE oid = 'stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)'::regprocedure`);
     assert.equal(rows[0].digest, '6895f5d47c64750c12b11e7be72f05e0');
-    await db.exec(columns.replaceAll('\n', '\r\n'));
+    const pasted = columns.replace('DECLARE\n  v_owner uuid;', '\n\tDECLARE \n    v_owner uuid;  \t');
+    assert.notEqual(pasted, columns);
+    await db.exec(pasted.replaceAll('\n', '\r\n'));
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
   });
   await db.exec("UPDATE recipes SET meal_types='{}', dish_types='{}' WHERE id=16;");
   await check('backfill preserves both exact dish sources, explicit empty choices and existing relations', async () => {
@@ -306,6 +335,7 @@ try {
     await assert.rejects(db.exec(revertColumns), /New classification data exists/);
     await db.exec('ROLLBACK; UPDATE recipes SET meal_types=NULL, dish_types=NULL WHERE id=16;');
     await db.exec(revertColumns);
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
     await assert.rejects(db.query('SELECT meal_types FROM recipes'), /does not exist/);
   });
 } finally { await db.close(); }

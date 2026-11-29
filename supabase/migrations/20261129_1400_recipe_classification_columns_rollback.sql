@@ -14,7 +14,8 @@ BEGIN
   IF target IS NULL OR NOT EXISTS (
     SELECT 1 FROM pg_proc
     WHERE oid = target AND prokind = 'f' AND prosecdef
-      AND md5(replace(prosrc, E'\r\n', E'\n')) = '9a6dfb76aaec954e40e33252240c95ea'
+      AND md5(btrim(regexp_replace(replace(prosrc, E'\r\n', E'\n'),
+        '^[[:blank:]]+|[[:blank:]]+$', '', 'gn'), E'\n')) = 'b099137271441c9b3b56d7972be3e165'
   ) THEN
     RAISE EXCEPTION 'stage_recipe_update differs from the reviewed definition';
   END IF;
@@ -96,6 +97,25 @@ BEGIN
   END IF;
 END;
 $$;
+
+REVOKE EXECUTE ON FUNCTION public.stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)
+  TO service_role;
+
+DO $verify$
+DECLARE
+  target regprocedure := to_regprocedure(
+    'public.stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)'
+  );
+BEGIN
+  IF has_function_privilege('anon', target::oid, 'EXECUTE')
+     OR has_function_privilege('authenticated', target::oid, 'EXECUTE')
+     OR NOT has_function_privilege('service_role', target::oid, 'EXECUTE') THEN
+    RAISE EXCEPTION 'stage_recipe_update execution permissions differ after rollback';
+  END IF;
+END
+$verify$;
 
 ALTER TABLE public.recipes
   DROP COLUMN meal_types,
