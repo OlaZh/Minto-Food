@@ -1,6 +1,7 @@
 import { RECIPE_FILTER_GROUPS as COLUMN_GROUPS } from './recipe-classification.js';
 import {
-  RECIPE_CLASSIFICATION_COLUMNS, RECIPE_TAG_CODES, readRecipeClassification, recipeClassificationLabels,
+  RECIPE_CLASSIFICATION_COLUMNS, RECIPE_TAG_CODES, readRecipeClassification,
+  recipeClassificationLabels, recipeCookingMethodLabels,
 } from './recipe-classification-values.js';
 import { supabase } from './supabaseClient.js';
 import { initAuth } from './auth.js';
@@ -348,7 +349,8 @@ function formatText(key, vars = {}) {
 }
 
 function classificationText(recipe) {
-  return recipeClassificationLabels(recipe, getLang()).join(' · ');
+  const lang = getLang();
+  return [...recipeClassificationLabels(recipe, lang), ...recipeCookingMethodLabels(recipe, lang)].join(' · ');
 }
 
 function getDifficultyLabel(value) {
@@ -440,21 +442,16 @@ async function buildFilterPanel() {
   const userId = currentUser?.id;
   const [{ data: recipes }, { data: tags }] = await Promise.all([
     readRecipePages(() => selectAccessibleRecipes(supabase,
-      `id,${RECIPE_CLASSIFICATION_COLUMNS},cooking_method,recipe_tags(tag_id)`, userId)),
+      `id,${RECIPE_CLASSIFICATION_COLUMNS},recipe_tags(tag_id)`, userId)),
     supabase.from('tags').select('id,code,name_ua,name_en,name_pl,icon')
       .eq('is_active', true).in('code', RECIPE_TAG_CODES).order('id'),
   ]);
   if (userId !== currentUser?.id) return;
 
-  const counts = { meal_types: {}, dish_types: {}, cooking_method: {}, tags: {} };
+  const counts = { meal_types: {}, dish_types: {}, cooking_methods: {}, tags: {} };
   for (const recipe of recipes || []) {
-    const selections = readRecipeClassification(recipe);
-    for (const field of ['meal_types', 'dish_types']) {
-      for (const code of selections[field]) counts[field][code] = (counts[field][code] || 0) + 1;
-    }
-    if (recipe.cooking_method) {
-      const code = recipe.cooking_method;
-      counts.cooking_method[code] = (counts.cooking_method[code] || 0) + 1;
+    for (const [field, selections] of Object.entries(readRecipeClassification(recipe))) {
+      for (const code of selections) counts[field][code] = (counts[field][code] || 0) + 1;
     }
     for (const id of new Set((recipe.recipe_tags || []).map(link => link.tag_id))) {
       counts.tags[id] = (counts.tags[id] || 0) + 1;

@@ -1,5 +1,5 @@
 // Options for the recipe filters and manual recipe form.
-import { MEAL_TYPES, DISH_TYPES } from './recipe-classification-values.js';
+import { MEAL_TYPES, DISH_TYPES, COOKING_METHODS } from './recipe-classification-values.js';
 import {
   iconSunrise, iconSun, iconMoon, iconApple, iconCakeSlice, iconMug, iconBread,
   iconPorridge, iconSoup, iconSalad, iconSideDish, iconPlate, iconPasta, iconSauce,
@@ -14,6 +14,10 @@ const DISH_ICONS = {
   casserole: iconCasserole, pancakes: iconPancakes, egg_dishes: iconOmelet, drinks: iconMug,
   dessert: iconCakeSlice, bakery: iconBread, appetizer: iconSideDish, pizza: iconPlate,
 };
+const COOKING_METHOD_ICONS = {
+  boiling: iconBoil, frying: iconOmelet, baking: iconOven, steaming: iconSteam,
+  grilling: iconGrill, stewing: iconStew, soaking: iconSoak, fresh: iconLeafRaw,
+};
 
 export const RECIPE_FILTER_GROUPS = [
   {
@@ -27,17 +31,8 @@ export const RECIPE_FILTER_GROUPS = [
     options: DISH_TYPES.map(option => ({ ...option, icon: DISH_ICONS[option.value] })),
   },
   {
-    id: 'cooking_method',
+    id: 'cooking_methods',
     labelKey: 'filterGroupCookingMethod',
-    options: [
-      { value: 'boiling',  ua: 'Варіння',          en: 'Boiling',   pl: 'Gotowanie',  icon: iconBoil },
-      { value: 'frying',   ua: 'Смаження',         en: 'Frying',    pl: 'Smażenie',   icon: iconOmelet },
-      { value: 'baking',   ua: 'Запікання',        en: 'Baking',    pl: 'Pieczenie',  icon: iconOven },
-      { value: 'steaming', ua: 'На парі',          en: 'Steaming',  pl: 'Na parze',   icon: iconSteam },
-      { value: 'grilling', ua: 'На грилі',         en: 'Grilling',  pl: 'Grillowanie', icon: iconGrill },
-      { value: 'stewing',  ua: 'Тушкування',       en: 'Stewing',   pl: 'Duszenie',   icon: iconStew },
-      { value: 'soaking',  ua: 'Замочування',      en: 'Soaking',   pl: 'Namaczanie', icon: iconSoak },
-      { value: 'fresh',    ua: 'Без термообробки', en: 'Fresh/Raw', pl: 'Bez obróbki', icon: iconLeafRaw },
-    ],
+    options: COOKING_METHODS.map(option => ({ ...option, icon: COOKING_METHOD_ICONS[option.value] })),
   },
 ];

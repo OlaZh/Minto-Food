@@ -29,12 +29,14 @@ import { createRecipe, deleteRecipe, updateRecipe } from '@/app/actions/recipes'
 import { generateRecipeTags } from '@/lib/auto-tags'
 import { calculateNutrition } from '@/lib/nutrition'
 import { MINTO_FOOD_TEAM_AUTHOR, type RecipeAuthorOption } from '@/lib/recipe-authors'
-import { DISH_TYPES, MEAL_TYPES, RECIPE_TAG_CODES, readRecipeClassification } from '@/lib/recipe-classification'
+import {
+  COOKING_METHODS, DISH_TYPES, MEAL_TYPES, RECIPE_TAG_CODES, readRecipeClassification, unrecognizedCookingMethod,
+} from '@/lib/recipe-classification'
 import type {
   Recipe, IngredientRow, Product, Tag,
   RecipeStatus,
 } from '@/lib/types'
-import { RECIPE_CUISINES, COOKING_METHODS, DIFFICULTY_OPTIONS, LOCALES } from '@/lib/types'
+import { RECIPE_CUISINES, DIFFICULTY_OPTIONS, LOCALES } from '@/lib/types'
 
 interface RecipeFormProps {
   recipe?: Recipe
@@ -59,7 +61,7 @@ interface FormValues {
   dish_types: string[]
   meal_types: string[]
   cuisine: string
-  cooking_method: string
+  cooking_methods: string[]
   difficulty: string
   prep_time_min: string
   cook_time_min: string
@@ -90,6 +92,7 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
   const router = useRouter()
   const isEdit = !!recipe
   const recipeTagCodes = recipe?.tags?.map(tag => tag.code) ?? []
+  const legacyMethod = unrecognizedCookingMethod(recipe?.cooking_method)
 
   const [ingredients, setIngredients] = useState<IngredientRow[]>(initialIngredients)
   const [authors, setAuthors] = useState<RecipeAuthorOption[]>(recipe?.author_profile ? [recipe.author_profile] : [])
@@ -122,7 +125,6 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
       steps_pl: normalizeSavedSteps(recipe?.steps_pl),
       ...readRecipeClassification(recipe ?? {}),
       cuisine: recipe?.cuisine ?? '',
-      cooking_method: recipe?.cooking_method ?? '',
       difficulty: recipe?.difficulty ?? '',
       prep_time_min: recipe?.prep_time_min?.toString() ?? '',
       cook_time_min: recipe?.cook_time_min?.toString() ?? '',
@@ -143,7 +145,7 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
 
   const watchedDishTypes = useWatch({ control, name: 'dish_types' })
   const watchedMealTypes = useWatch({ control, name: 'meal_types' })
-  const watchedCookingMethod = useWatch({ control, name: 'cooking_method' })
+  const watchedCookingMethods = useWatch({ control, name: 'cooking_methods' })
   const watchedStatus = useWatch({ control, name: 'status' })
   const watchedYieldRatio = useWatch({ control, name: 'yield_ratio' })
 
@@ -182,7 +184,7 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
     ingredients,
     watchedMealTypes,
     watchedDishTypes,
-    watchedCookingMethod
+    watchedCookingMethods
   ).filter(code => allTags.some(tag => tag.code === code))
   const selectedTagCodes = manualSelectedTagCodes ?? suggestedTagCodes
 
@@ -272,7 +274,7 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
         dish_types: data.dish_types,
         meal_types: data.meal_types,
         cuisine: data.cuisine || null,
-        cooking_method: data.cooking_method || null,
+        cooking_methods: data.cooking_methods,
         difficulty: data.difficulty || undefined,
         prep_time_min: toNum(data.prep_time_min),
         cook_time_min: toNum(data.cook_time_min),
@@ -402,12 +404,12 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
                 selected={watchedMealTypes}
                 onChange={values => setValue('meal_types', values, { shouldDirty: true })}
               />
-              <SelectField
+              <ClassificationField
                 label="Метод приготування"
-                id="cooking_method"
                 options={COOKING_METHODS}
-                currentValue={watchedCookingMethod}
-                {...register('cooking_method')}
+                selected={watchedCookingMethods}
+                legacyValue={legacyMethod}
+                onChange={values => setValue('cooking_methods', values, { shouldDirty: true })}
               />
             </div>
 
@@ -849,11 +851,10 @@ interface SelectFieldProps extends React.SelectHTMLAttributes<HTMLSelectElement>
   label: string
   id: string
   options: { value: string; label: string }[]
-  currentValue?: string
 }
 
 const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
-  ({ label, id, options, currentValue, ...props }, ref) => (
+  ({ label, id, options, ...props }, ref) => (
     <div className="space-y-1.5">
       <Label htmlFor={id} className="text-xs">{label}</Label>
       <select
@@ -863,9 +864,6 @@ const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
         className={selectFieldClassName}
       >
         <option value="">— Не вибрано —</option>
-        {currentValue && !options.some(option => option.value === currentValue) && (
-          <option value={currentValue}>Збережене значення: {currentValue}</option>
-        )}
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </div>
@@ -873,20 +871,22 @@ const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
 )
 SelectField.displayName = 'SelectField'
 
-function ClassificationField({ label, options, selected, onChange }: {
+function ClassificationField({ label, options, selected, legacyValue, onChange }: {
   label: string
   options: { value: string; ua: string }[]
   selected: string[]
+  legacyValue?: string
   onChange: (values: string[]) => void
 }) {
-  const summary = options.filter(option => selected.includes(option.value)).map(option => option.ua).join(', ')
+  const selectedLabels = options.filter(option => selected.includes(option.value)).map(option => option.ua).join(', ')
+  const summary = selectedLabels || (legacyValue ? `Збережене значення: ${legacyValue}` : '— Не вибрано —')
 
   return (
     <div className="min-w-0 space-y-1.5">
       <Select.Root multiple value={selected} onValueChange={onChange}>
         <Select.Label render={<Label className="text-xs" />}>{label}</Select.Label>
         <Select.Trigger className={`${selectFieldClassName} flex items-center justify-between gap-2 text-left`}>
-          <span className="min-w-0 truncate" title={summary}>{summary || '— Не вибрано —'}</span>
+          <span className="min-w-0 truncate" title={summary}>{summary}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         </Select.Trigger>
         <Select.Portal>

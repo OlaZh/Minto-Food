@@ -308,14 +308,20 @@ scenario = {};
   const res = mockRes();
   const meal_types = ['breakfast', 'snack'];
   const dish_types = ['casserole', 'dessert'];
+  const cooking_methods = ['boiling', 'frying'];
   await handler({ method: 'POST', headers: { authorization: 'Bearer x' },
-    body: { recipe: { name_ua: 'Запіканка', meal_types, dish_types, category: 'dinner', type: 'soup' }, isPublicSubmission: false } }, res);
+    body: { recipe: { name_ua: 'Запіканка', meal_types, dish_types, cooking_methods,
+      category: 'dinner', type: 'soup', cooking_method: 'baking' }, isPublicSubmission: false } }, res);
   const recipe = res._json?.recipe;
-  assert('create saves both selections and clears legacy defaults', res._status === 200 &&
+  assert('create saves all classification lists with priority over legacy inputs', res._status === 200 &&
     recipe?.meal_types.join() === meal_types.join() && recipe?.dish_types.join() === dish_types.join() &&
-    recipe?.category === null && recipe?.type === null);
+    recipe?.cooking_methods.join() === cooking_methods.join() &&
+    recipe?.category === null && recipe?.type === null && recipe?.cooking_method === null);
 }
-for (const invalid of [{ meal_types: ['drinks'] }, { dish_types: ['pizza', 'pizza'] }, { dish_types: 'pizza' }]) {
+for (const invalid of [
+  { meal_types: ['drinks'] }, { dish_types: ['pizza', 'pizza'] }, { dish_types: 'pizza' },
+  { cooking_methods: ['boiling', 'boiling'] }, { cooking_methods: ['poaching'] }, { cooking_methods: null },
+]) {
   calls.length = 0;
   const res = mockRes();
   await handler({ method: 'POST', headers: { authorization: 'Bearer x' },
@@ -345,12 +351,14 @@ scenario = { original: { id: 42, user_id: 'user-1', status: 'published', name_ua
   assert('older clients leave existing classification untouched', !('type' in omitted.p_direct) && !('cooking_method' in omitted.p_direct));
   calls.length = 0;
   await handler({ method: 'POST', headers: { authorization: 'Bearer x' },
-    body: { recipe: { name_ua: 'Salad', steps: 'Mix', type: 'soup', meal_types: [], dish_types: ['salad', 'side_dish'] },
+    body: { recipe: { name_ua: 'Salad', steps: 'Mix', type: 'soup', meal_types: [], dish_types: ['salad', 'side_dish'],
+      cooking_methods: ['frying', 'stewing'], cooking_method: 'baking' },
       editingRecipeId: 42, isPublicSubmission: true } }, mockRes());
   const updated = JSON.parse(calls.find(call => call.url.includes('/rpc/stage_recipe_update'))?.body || '{}');
-  assert('published edit preserves legacy fields and accepts an explicit empty meal list',
+  assert('published edit sends the classification lists through the atomic RPC',
     updated.p_direct?.meal_types.length === 0 && updated.p_direct?.dish_types.join() === 'salad,side_dish' &&
-    !('type' in updated.p_direct));
+    updated.p_direct?.cooking_methods.join() === 'frying,stewing' &&
+    !('type' in updated.p_direct) && !('cooking_method' in updated.p_direct));
 }
 
 // Inline photos: exact file-size boundary, including base64 padding, and no

@@ -1,6 +1,6 @@
 import { supabase } from './supabaseClient.js';
 import { RECIPE_FILTER_GROUPS } from './recipe-classification.js';
-import { readRecipeClassification } from './recipe-classification-values.js';
+import { readRecipeClassification, unrecognizedCookingMethod } from './recipe-classification-values.js';
 import { requireAuth } from './auth.js';
 import {
   initIngredientBuilder,
@@ -27,7 +27,6 @@ import {
   getBookName,
   refreshBooks,
 } from './book-selector.js';
-import { initCustomSelect, setSelectValue, initSelectsGlobalListener } from './ui-components.js';
 import { sourceText, getRecipeSource, renderSourcePanel } from './recipe-sources.js';
 import { mountSavedRecipeForm } from './saved-recipe-form.js';
 
@@ -192,16 +191,16 @@ function createClassificationPicker(groupId) {
 
 function updateClassificationSummary(picker) {
   const labels = [...picker.querySelectorAll('input:checked')].map(input => input.nextElementSibling.textContent);
-  const label = labels.join(', ') || t('rmNotSelected');
+  const label = labels.join(', ') || picker.dataset.legacyLabel || t('rmNotSelected');
   const summary = picker.querySelector('summary span');
   summary.textContent = label;
   summary.title = label;
 }
 
 function selectedRecipeClassification() {
-  return Object.fromEntries(['meal_types', 'dish_types'].map(field => [
-    field,
-    [...recipeModalInstance.querySelectorAll(`[data-classification="${field}"] input:checked`)].map(input => input.value),
+  return Object.fromEntries([...recipeModalInstance.querySelectorAll('[data-classification]')].map(picker => [
+    picker.dataset.classification,
+    [...picker.querySelectorAll('input:checked')].map(input => input.value),
   ]));
 }
 
@@ -209,43 +208,13 @@ function setRecipeClassification(recipe = {}) {
   const selected = readRecipeClassification(recipe);
   recipeModalInstance?.querySelectorAll('[data-classification]').forEach(picker => {
     const values = selected[picker.dataset.classification];
+    if (picker.dataset.classification === 'cooking_methods') {
+      picker.dataset.legacyLabel = unrecognizedCookingMethod(recipe.cooking_method);
+    }
     picker.querySelectorAll('input').forEach(input => { input.checked = values.includes(input.value); });
     picker.open = false;
     updateClassificationSummary(picker);
   });
-}
-
-function createOptionalClassificationSelect(groupId, inputId) {
-  const group = RECIPE_FILTER_GROUPS.find(group => group.id === groupId);
-  const lang = getLang();
-  const labelField = lang === 'en' ? 'en' : lang === 'pl' ? 'pl' : 'ua';
-  return `<div class="form-group">
-    <label>${t(group.labelKey)} (${t('rmOptional')})</label>
-    <div class="custom-select" id="${inputId}-select">
-      <div class="custom-select__trigger"><span>${t('rmNotSelected')}</span><div class="arrow"></div></div>
-      <div class="custom-select__options">
-        <span class="custom-select__option selected" data-value="">${t('rmNotSelected')}</span>
-        ${group.options.map(option => `<span class="custom-select__option" data-value="${option.value}">${option[labelField]}</span>`).join('')}
-      </div>
-    </div>
-    <input type="hidden" id="${inputId}" value="" />
-  </div>`;
-}
-
-// Preserve old/unclassified values when editing instead of displaying a different choice.
-function setRecipeSelectValue(selectId, inputId, value) {
-  const select = document.getElementById(selectId);
-  const input = document.getElementById(inputId);
-  if (!select || !input) return;
-  const options = [...select.querySelectorAll('.custom-select__option')];
-  if (options.some(option => option.dataset.value === value)) {
-    setSelectValue(selectId, inputId, value);
-    return;
-  }
-  input.value = value;
-  options.forEach(option => option.classList.remove('selected'));
-  const label = select.querySelector('.custom-select__trigger span');
-  if (label) label.textContent = value || t('rmNotSelected');
 }
 
 function createRecipeModalHTML() {
@@ -317,7 +286,7 @@ function createRecipeModalHTML() {
 
               ${createClassificationPicker('meal_types')}
               ${createClassificationPicker('dish_types')}
-              ${createOptionalClassificationSelect('cooking_method', 'rm-cooking-method')}
+              ${createClassificationPicker('cooking_methods')}
 
               <div class="preview-form__recipe-body">
                 <div class="form-group">
@@ -514,8 +483,6 @@ export async function initRecipeModal() {
   recipeModalInstance.querySelectorAll('[data-classification]').forEach(picker => {
     picker.addEventListener('change', () => updateClassificationSummary(picker));
   });
-  initCustomSelect('rm-cooking-method-select', 'rm-cooking-method');
-  initSelectsGlobalListener();
 
   // Відновлюємо чернетку рецепта, якщо користувач почав створювати рецепт
   // незалогіненим і щойно увійшов (логін міг редіректнути сюди з іншої сторінки).
@@ -532,7 +499,6 @@ function savePendingRecipeDraft() {
     steps: document.getElementById('rm-steps')?.value ?? '',
     total_weight: document.getElementById('rm-total-weight')?.value ?? '',
     ...selectedRecipeClassification(),
-    cooking_method: document.getElementById('rm-cooking-method')?.value ?? '',
     image: document.getElementById('rm-image-url')?.value ?? '',
     ingredients: getIngredientsText(),
     visibility: recipeVisibility,
@@ -584,7 +550,6 @@ async function restorePendingRecipeDraft() {
   autoResizeTextarea(document.getElementById('rm-steps'));
   setInputVal('rm-total-weight', draft.total_weight);
   setRecipeClassification(draft);
-  setRecipeSelectValue('rm-cooking-method-select', 'rm-cooking-method', draft.cooking_method || '');
   setInputVal('rm-image-url', draft.image);
   updateImagePreview();
   await setIngredientsFromText(draft.ingredients || '');
@@ -658,7 +623,6 @@ function resetRecipeForm() {
   const form = document.getElementById('recipe-modal-form');
   if (form) form.reset();
   setRecipeClassification();
-  setSelectValue('rm-cooking-method-select', 'rm-cooking-method', '');
 
   clearIngredients();
   resetVisibilityToggle();
@@ -693,7 +657,6 @@ async function showRecipeForm(data = null) {
     autoResizeTextarea(document.getElementById('rm-steps'));
     setInputVal('rm-total-weight', data.total_weight);
     setRecipeClassification(data);
-    setRecipeSelectValue('rm-cooking-method-select', 'rm-cooking-method', data.cooking_method || '');
     setInputVal('rm-image-url', data.image);
     updateImagePreview();
     setVisibilityToggle(data.is_public ? 'public' : 'private');
@@ -853,7 +816,6 @@ async function saveRecipe() {
     fiber: parseFloat(displayedNutrition.fiber.toFixed(1)) || 0,
     total_weight: totalWeightVal,
     ...selectedRecipeClassification(),
-    cooking_method: document.getElementById('rm-cooking-method')?.value || null,
     ingredients: getIngredientsText(),
     steps: stepsVal,
     image: finalImage,

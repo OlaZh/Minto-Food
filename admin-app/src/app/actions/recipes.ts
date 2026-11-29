@@ -28,6 +28,7 @@ export interface RecipePayload {
   meal_types?: string[]
   dish_types?: string[]
   cuisine?: string | null
+  cooking_methods?: string[]
   cooking_method?: string | null
   difficulty?: string
   prep_time_min?: number
@@ -81,7 +82,7 @@ export async function createRecipe(
 
   if (isRecipeImageTooLarge(payload.image)) return { error: IMAGE_TOO_LARGE_MESSAGE }
 
-  if (!validRecipeClassification(payload)) return { error: 'Некоректний прийом їжі або тип страви' }
+  if (!validRecipeClassification(payload)) return { error: 'Некоректний прийом їжі, тип страви або спосіб приготування' }
   const fields = recipeClassificationWritePayload(payload, true)
 
   const author = await resolveAuthorProfileId(supabase, fields.author_profile_id || MINTO_FOOD_TEAM_AUTHOR.slug)
@@ -115,7 +116,7 @@ export async function updateRecipe(
 
   if (isRecipeImageTooLarge(payload.image)) return { error: IMAGE_TOO_LARGE_MESSAGE }
 
-  if (!validRecipeClassification(payload)) return { error: 'Некоректний прийом їжі або тип страви' }
+  if (!validRecipeClassification(payload)) return { error: 'Некоректний прийом їжі, тип страви або спосіб приготування' }
   const fields = recipeClassificationWritePayload(payload, false)
 
   const author = await resolveAuthorProfileId(supabase, fields.author_profile_id)

@@ -9,7 +9,7 @@ import { iconShare, iconPlate, iconLeaf, iconBookOpen, iconStar } from './icons.
 import { safeImageUrl } from './utils.js';
 import { getRecipeSource, renderSourcePanel } from './recipe-sources.js';
 import { getRecipeDisplayIngredients, getRecipeDisplaySteps } from './recipe-utils.js';
-import { RECIPE_CLASSIFICATION_COLUMNS, recipeClassificationLabels } from './recipe-classification-values.js';
+import { RECIPE_CLASSIFICATION_COLUMNS, recipeClassificationLabels, recipeCookingMethodLabels } from './recipe-classification-values.js';
 
 // UI-лейбли тіла сторінки рецепту (ключі _getLang(): 'uk' | 'en' | 'pl')
 const UI_LABELS = {
@@ -170,8 +170,9 @@ async function _updateOwnerSource(user) {
 // ── Render recipe ─────────────────────────────────────────────
 
 function _renderRecipe(recipe, authorName, ingredients) {
-  const name     = _getLocalizedName(recipe, _getLang());
-  const classification = recipeClassificationLabels(recipe, _getLang());
+  const lang = _getLang();
+  const name = _getLocalizedName(recipe, lang);
+  const classification = [...recipeClassificationLabels(recipe, lang), ...recipeCookingMethodLabels(recipe, lang)];
   const safeHeroImage = _safeImage(recipe.image);
 
   const heroHtml = safeHeroImage

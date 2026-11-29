@@ -65,10 +65,9 @@ export function selectFilteredRecipes(client, columns, userId, filters = {}) {
   const tagIds = filters.tags;
   const selection = tagIds?.length ? `${columns},recipe_tags!inner(tag_id)` : columns;
   let request = selectAccessibleRecipes(client, selection, userId);
-  for (const field of ['meal_types', 'dish_types']) {
+  for (const field of ['meal_types', 'dish_types', 'cooking_methods']) {
     if (filters[field]?.length) request = request.overlaps(field, filters[field]);
   }
-  if (filters.cooking_method?.length) request = request.in('cooking_method', filters.cooking_method);
   if (tagIds?.length) request = request.in('recipe_tags.tag_id', tagIds);
   return request;
 }
