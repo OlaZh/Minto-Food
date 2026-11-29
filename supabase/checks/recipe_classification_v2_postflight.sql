@@ -55,4 +55,11 @@ FROM public.recipe_tags AS rt
 JOIN public.recipes AS r ON r.id = rt.recipe_id
 WHERE r.is_public IS TRUE AND r.status = 'published' AND r.deleted_at IS NULL;
 
+SELECT count(*) AS non_public_tag_links_as_anon
+FROM public.recipe_tags AS rt
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.recipes AS r
+  WHERE r.id = rt.recipe_id AND r.is_public IS TRUE AND r.status = 'published' AND r.deleted_at IS NULL
+);
+
 COMMIT;

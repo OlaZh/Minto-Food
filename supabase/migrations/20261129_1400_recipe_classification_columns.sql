@@ -12,7 +12,9 @@ DECLARE
   );
   body_digest text;
 BEGIN
-  SELECT md5(prosrc) INTO body_digest FROM pg_proc WHERE oid = target AND prokind = 'f' AND prosecdef;
+  -- Supabase SQL Editor can preserve CRLF when the function is pasted.
+  SELECT md5(replace(prosrc, E'\r\n', E'\n')) INTO body_digest
+  FROM pg_proc WHERE oid = target AND prokind = 'f' AND prosecdef;
   IF body_digest IS NULL OR body_digest NOT IN ('1dd12ac1c15760e2fe6891a9202244b0', '9a6dfb76aaec954e40e33252240c95ea') THEN
     RAISE EXCEPTION 'stage_recipe_update differs from the reviewed definition';
   END IF;

@@ -137,6 +137,20 @@ ALTER TABLE public.recipes
 CREATE INDEX recipes_meal_types_gin_idx ON public.recipes USING gin (meal_types);
 CREATE INDEX recipes_dish_types_gin_idx ON public.recipes USING gin (dish_types);
 
+-- Зв’язки з тегами доступні каталогу для видимих опублікованих і власних рецептів.
+CREATE POLICY recipe_tags_select_visible_recipes
+  ON public.recipe_tags FOR SELECT TO anon, authenticated
+  USING (EXISTS (
+    SELECT 1
+    FROM public.recipes AS recipe
+    WHERE recipe.id = recipe_tags.recipe_id
+      AND recipe.deleted_at IS NULL
+      AND (
+        (recipe.is_public IS TRUE AND recipe.status = 'published')
+        OR recipe.user_id = (SELECT auth.uid())
+      )
+  ));
+
 -- Підтримуємо записи зі старої форми, яка ще надсилає category і type.
 -- Коли користувач уже змінив нові поля, старий клієнт не стирає його вибір.
 CREATE FUNCTION public.sync_legacy_recipe_classification()

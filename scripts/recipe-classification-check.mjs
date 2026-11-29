@@ -41,6 +41,7 @@ await check('automatic dietary suggestions use the tag codes understood by the c
 const db = new PGlite();
 const owner = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
+const admin = '33333333-3333-4333-8333-333333333333';
 const sql = await readFile(new URL('../supabase/migrations/20260929_1100_recipe_classification.sql', import.meta.url), 'utf8');
 const rollback = await readFile(new URL('../supabase/migrations/20260929_1100_recipe_classification_rollback.sql', import.meta.url), 'utf8');
 const baseline = await readFile(new URL('../supabase/migrations/20260724_1000_image_moderation.sql', import.meta.url), 'utf8');
@@ -125,7 +126,7 @@ try {
     await assert.rejects(db.query('SELECT cuisine FROM recipes'), /does not exist/);
   });
 
-  await db.exec(sql);
+  await db.exec(sql.replaceAll('\n', '\r\n'));
   const readSql = path => readFile(new URL(`../supabase/${path}.sql`, import.meta.url), 'utf8');
   const columns = await readSql('migrations/20261129_1400_recipe_classification_columns');
   const backfill = await readSql('migrations/20261129_1405_recipe_classification_backfill');
@@ -133,8 +134,14 @@ try {
   const revertColumns = await readSql('migrations/20261129_1400_recipe_classification_columns_rollback');
   const classification = id => db.query('SELECT meal_types, dish_types FROM recipes WHERE id=$1', [id]).then(result => result.rows[0]);
   await db.exec(`
+    CREATE SCHEMA auth;
+    GRANT USAGE ON SCHEMA auth TO anon, authenticated;
+    CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS
+      $$SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid$$;
+    CREATE TABLE profiles(id uuid PRIMARY KEY, is_admin boolean NOT NULL);
+    INSERT INTO profiles VALUES ('${admin}', true);
     CREATE TABLE tags(id serial PRIMARY KEY, code text UNIQUE, type text, name_ua text, name_en text, name_pl text, icon text, is_active boolean);
-    CREATE TABLE recipe_tags(recipe_id integer REFERENCES recipes, tag_id integer REFERENCES tags, PRIMARY KEY(recipe_id, tag_id));
+    CREATE TABLE recipe_tags(recipe_id bigint REFERENCES recipes, tag_id bigint REFERENCES tags, PRIMARY KEY(recipe_id, tag_id));
     CREATE TABLE product_recipe(recipe_id integer REFERENCES recipes, ingredient_id integer);
     INSERT INTO recipes(id,user_id,name_ua,category,type,status,is_public) VALUES
       (9,'${owner}','Яєчня','breakfast','omelet','published',true),
@@ -149,13 +156,14 @@ try {
     UPDATE recipes SET name_en='Tea with honey', image='tea.webp', kcal=42 WHERE id=11;
     ALTER TABLE recipes ENABLE ROW LEVEL SECURITY;
     ALTER TABLE recipe_tags ENABLE ROW LEVEL SECURITY;
-    GRANT SELECT ON recipes, tags, recipe_tags TO anon, authenticated;
+    GRANT SELECT ON recipes, tags, recipe_tags, profiles TO anon, authenticated;
+    GRANT INSERT ON recipe_tags TO authenticated;
     CREATE POLICY public_recipes ON recipes FOR SELECT TO anon, authenticated
       USING (status='published' AND is_public AND deleted_at IS NULL);
     CREATE POLICY own_recipes ON recipes FOR SELECT TO authenticated
-      USING (user_id = NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid);
-    CREATE POLICY visible_recipe_tags ON recipe_tags FOR SELECT TO anon, authenticated
-      USING (EXISTS (SELECT 1 FROM recipes WHERE id=recipe_id));
+      USING (user_id = auth.uid());
+    CREATE POLICY admins_manage_recipe_tags ON recipe_tags FOR ALL
+      USING (EXISTS (SELECT 1 FROM profiles WHERE profiles.id = auth.uid() AND profiles.is_admin));
   `);
   await db.exec(await readSql('migrations/20260518_1400_tags_taxonomy'));
   await db.exec("INSERT INTO recipe_tags SELECT 13,id FROM tags WHERE code IN ('no_power','budget');");
@@ -168,7 +176,12 @@ try {
     assert.deepEqual(await snapshot(), original);
   });
 
-  await db.exec(columns);
+  await check('the schema migration accepts the reviewed Supabase RPC with CRLF line endings', async () => {
+    const { rows } = await db.query(`SELECT md5(prosrc) AS digest FROM pg_proc
+      WHERE oid = 'stage_recipe_update(integer,uuid,jsonb,jsonb,boolean,numeric)'::regprocedure`);
+    assert.equal(rows[0].digest, '6895f5d47c64750c12b11e7be72f05e0');
+    await db.exec(columns.replaceAll('\n', '\r\n'));
+  });
   await db.exec("UPDATE recipes SET meal_types='{}', dish_types='{}' WHERE id=16;");
   await check('backfill preserves both exact dish sources, explicit empty choices and existing relations', async () => {
     const original = await snapshot();
@@ -191,6 +204,38 @@ try {
     assert.ok(checks.some(result => result.rows[0]?.classification_mismatches === 0));
     assert.ok(checks.some(result => result.rows[0]?.expected_public_tag_links === 1));
     assert.ok(checks.some(result => result.rows[0]?.visible_public_tag_links === 1));
+    assert.ok(checks.some(result => result.rows[0]?.non_public_tag_links_as_anon === 0));
+  });
+
+  await check('tag links follow recipe access, and only admins can attach tags directly', async () => {
+    await db.transaction(async tx => {
+      await tx.exec(`
+        UPDATE recipes SET deleted_at=now() WHERE id=14;
+        UPDATE recipes SET is_public=false WHERE id=15;
+        INSERT INTO recipe_tags SELECT 14,id FROM tags WHERE code='budget';
+        INSERT INTO recipe_tags SELECT 15,id FROM tags WHERE code='quick';
+        SET LOCAL ROLE anon;
+      `);
+      const visibleIds = async () => (await tx.query('SELECT DISTINCT recipe_id FROM recipe_tags ORDER BY recipe_id'))
+        .rows.map(row => Number(row.recipe_id));
+      assert.deepEqual(await visibleIds(), [12]);
+      await tx.exec('SET LOCAL ROLE authenticated;');
+      await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [owner]);
+      assert.deepEqual(await visibleIds(), [12, 13, 15]);
+      await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [other]);
+      assert.deepEqual(await visibleIds(), [12]);
+      await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [admin]);
+      assert.deepEqual(await visibleIds(), [12, 13, 14, 15]);
+      await tx.exec("INSERT INTO recipe_tags SELECT 11,id FROM tags WHERE code='budget';");
+      assert.deepEqual(await visibleIds(), [11, 12, 13, 14, 15]);
+      await tx.rollback();
+    });
+
+    await assert.rejects(db.transaction(async tx => {
+      await tx.exec('SET LOCAL ROLE authenticated;');
+      await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [owner]);
+      await tx.exec("INSERT INTO recipe_tags SELECT 11,id FROM tags WHERE code='budget';");
+    }), /row-level security policy/);
   });
 
   await check('meal and dish lists combine with an OR tag group without duplicates or private rows', async () => {
@@ -256,6 +301,8 @@ try {
     await db.exec(revertBackfill);
     assert.deepEqual(await classification(9), { meal_types: null, dish_types: null });
     assert.deepEqual((await db.query('SELECT recipe_id FROM recipe_tags ORDER BY recipe_id')).rows, [{ recipe_id: 13 }, { recipe_id: 13 }]);
+    assert.deepEqual((await db.query("SELECT policyname FROM pg_policies WHERE tablename='recipe_tags'")).rows,
+      [{ policyname: 'admins_manage_recipe_tags' }]);
     await assert.rejects(db.exec(revertColumns), /New classification data exists/);
     await db.exec('ROLLBACK; UPDATE recipes SET meal_types=NULL, dish_types=NULL WHERE id=16;');
     await db.exec(revertColumns);

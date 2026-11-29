@@ -38,6 +38,7 @@ BEGIN
 END
 $guard$;
 
+DROP POLICY recipe_tags_select_visible_recipes ON public.recipe_tags;
 DROP TRIGGER attach_legacy_recipe_tag ON public.recipes;
 DROP TRIGGER sync_legacy_recipe_classification ON public.recipes;
 DROP FUNCTION public.attach_legacy_recipe_tag();

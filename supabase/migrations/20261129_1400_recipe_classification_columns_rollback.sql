@@ -13,7 +13,8 @@ DECLARE
 BEGIN
   IF target IS NULL OR NOT EXISTS (
     SELECT 1 FROM pg_proc
-    WHERE oid = target AND prokind = 'f' AND prosecdef AND md5(prosrc) = '9a6dfb76aaec954e40e33252240c95ea'
+    WHERE oid = target AND prokind = 'f' AND prosecdef
+      AND md5(replace(prosrc, E'\r\n', E'\n')) = '9a6dfb76aaec954e40e33252240c95ea'
   ) THEN
     RAISE EXCEPTION 'stage_recipe_update differs from the reviewed definition';
   END IF;
