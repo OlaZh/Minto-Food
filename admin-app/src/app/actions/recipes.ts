@@ -4,6 +4,9 @@ import { assertAdmin } from '@/lib/admin'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import type { IngredientRow } from '@/lib/types'
+import {
+  legacyRecipeTag, recipeClassificationWritePayload, validRecipeClassification,
+} from '@/lib/recipe-classification'
 import { MINTO_FOOD_TEAM_AUTHOR } from '@/lib/recipe-authors'
 import { isRecipeImageTooLarge, IMAGE_TOO_LARGE_MESSAGE } from '@/lib/recipe-image'
 
@@ -22,6 +25,8 @@ export interface RecipePayload {
   steps_pl?: string
   type?: string | null
   category?: string | null
+  meal_types?: string[]
+  dish_types?: string[]
   cuisine?: string | null
   cooking_method?: string | null
   difficulty?: string
@@ -76,19 +81,23 @@ export async function createRecipe(
 
   if (isRecipeImageTooLarge(payload.image)) return { error: IMAGE_TOO_LARGE_MESSAGE }
 
-  const author = await resolveAuthorProfileId(supabase, payload.author_profile_id || MINTO_FOOD_TEAM_AUTHOR.slug)
+  if (!validRecipeClassification(payload)) return { error: 'Некоректний прийом їжі або тип страви' }
+  const fields = recipeClassificationWritePayload(payload, true)
+
+  const author = await resolveAuthorProfileId(supabase, fields.author_profile_id || MINTO_FOOD_TEAM_AUTHOR.slug)
   if ('error' in author) return author
 
   const { data: recipe, error } = await supabase
     .from('recipes')
-    .insert({ ...payload, author_profile_id: author.id, user_id: null })
+    .insert({ ...fields, author_profile_id: author.id, user_id: null })
     .select('id')
     .single()
 
   if (error || !recipe) return { error: error?.message ?? 'Insert failed' }
 
   await syncIngredients(recipe.id, ingredients)
-  await syncTags(recipe.id, selectedTagCodes)
+  const legacyTag = legacyRecipeTag(fields.category)
+  await syncTags(recipe.id, legacyTag ? [...selectedTagCodes, legacyTag] : selectedTagCodes)
 
   revalidatePath('/recipes')
   revalidatePath('/moderation')
@@ -106,18 +115,22 @@ export async function updateRecipe(
 
   if (isRecipeImageTooLarge(payload.image)) return { error: IMAGE_TOO_LARGE_MESSAGE }
 
-  const author = await resolveAuthorProfileId(supabase, payload.author_profile_id)
+  if (!validRecipeClassification(payload)) return { error: 'Некоректний прийом їжі або тип страви' }
+  const fields = recipeClassificationWritePayload(payload, false)
+
+  const author = await resolveAuthorProfileId(supabase, fields.author_profile_id)
   if ('error' in author) return author
 
   const { error } = await supabase
     .from('recipes')
-    .update({ ...payload, author_profile_id: author.id })
+    .update({ ...fields, author_profile_id: author.id })
     .eq('id', id)
 
   if (error) return { error: error.message }
 
   await syncIngredients(id, ingredients)
-  await syncTags(id, selectedTagCodes)
+  const legacyTag = legacyRecipeTag(fields.category)
+  await syncTags(id, legacyTag ? [...selectedTagCodes, legacyTag] : selectedTagCodes)
 
   revalidatePath('/recipes')
   revalidatePath('/moderation')

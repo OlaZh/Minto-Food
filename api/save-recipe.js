@@ -16,7 +16,7 @@
 // Body:
 //   {
 //     recipe: { name_ua, kcal, protein, fat, carbs, fiber, total_weight,
-//               category, type, cooking_method, ingredients, steps, image },
+//               meal_types, dish_types, cooking_method, ingredients, steps, image },
 //     editingRecipeId: string | null,
 //     isPublicSubmission: boolean,
 //     imageIsNew: boolean            // moderate only a freshly chosen photo
@@ -28,6 +28,7 @@
 // and edits are constrained to rows the caller owns.
 
 import { normalizeSourceUrl } from '../js/recipe-source-rules.js';
+import { recipeClassificationWritePayload, validRecipeClassification } from '../js/recipe-classification-values.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://xpaibteyntflrixmigfx.supabase.co';
 const SERVICE_KEY  = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -59,7 +60,7 @@ const RECIPE_CREATE_WINDOW_SECONDS = 60;
 // (user_id, status, moderation columns) is decided here.
 const ALLOWED_FIELDS = [
   'name_ua', 'kcal', 'protein', 'fat', 'carbs', 'fiber',
-  'total_weight', 'category', 'type', 'cooking_method', 'ingredients', 'steps', 'image',
+  'total_weight', 'meal_types', 'dish_types', 'category', 'type', 'cooking_method', 'ingredients', 'steps', 'image',
 ];
 
 // Fields that require re-moderation when an already-published recipe is edited
@@ -291,8 +292,13 @@ export default async function handler(req, res) {
   }
 
   // Whitelist fields; never trust client-sent user_id/status/moderation columns.
-  const fields = {};
-  for (const k of ALLOWED_FIELDS) if (k in inRecipe) fields[k] = inRecipe[k];
+  const acceptedFields = Object.fromEntries(
+    ALLOWED_FIELDS.filter(key => Object.hasOwn(inRecipe, key)).map(key => [key, inRecipe[key]]),
+  );
+  if (!validRecipeClassification(acceptedFields)) {
+    return res.status(400).json({ error: 'invalid_classification' });
+  }
+  const fields = recipeClassificationWritePayload(acceptedFields, editingRecipeId === null);
 
   // Server-side public validation (never rely on the client having done it).
   if (isPublicSubmission) {
