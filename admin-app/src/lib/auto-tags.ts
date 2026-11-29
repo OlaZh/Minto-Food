@@ -9,7 +9,7 @@ interface TagContext {
   ingredientNames: string[]
   mealTypes: string[]
   dishTypes: string[]
-  cookingMethod: string
+  cookingMethods: string[]
   hasIngredients: boolean
 }
 
@@ -64,10 +64,10 @@ const RULES: TagRule[] = [
   },
 
   // Cooking method
-  { code: 'baked',    test: c => c.cookingMethod === 'baking' },
-  { code: 'fried',    test: c => c.cookingMethod === 'frying' },
-  { code: 'steamed',  test: c => c.cookingMethod === 'steaming' },
-  { code: 'raw',      test: c => c.cookingMethod === 'fresh' },
+  { code: 'baked',    test: c => c.cookingMethods.includes('baking') },
+  { code: 'fried',    test: c => c.cookingMethods.includes('frying') },
+  { code: 'steamed',  test: c => c.cookingMethods.includes('steaming') },
+  { code: 'raw',      test: c => c.cookingMethods.includes('fresh') },
 
   // Meal type
   { code: 'breakfast', test: c => c.mealTypes.includes('breakfast') || hasIngredient(c.ingredientNames, ['pancake','млинц','oatmeal','вівсянка','вівсян','granola','гранол','waffle','вафл']) },
@@ -88,14 +88,14 @@ export function generateRecipeTags(
   ingredients: IngredientRow[],
   mealTypes: string[],
   dishTypes: string[],
-  cookingMethod: string
+  cookingMethods: string[]
 ): string[] {
   const ingredientNames = ingredients.map(i => i.product_name).filter(name => name.trim().length > 0)
   const ctx: TagContext = {
     ingredientNames,
     mealTypes,
     dishTypes,
-    cookingMethod,
+    cookingMethods,
     hasIngredients: ingredientNames.length > 0,
   }
   return RULES.filter(r => r.test(ctx)).map(r => r.code)

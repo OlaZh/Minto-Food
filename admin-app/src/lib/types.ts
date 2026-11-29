@@ -57,6 +57,7 @@ export interface Recipe {
   meal_types?: string[] | null
   dish_types?: string[] | null
   cuisine: string | null
+  cooking_methods?: string[] | null
   cooking_method: string | null
   difficulty: string | null
   prep_time_min: number | null
@@ -92,17 +93,6 @@ export const RECIPE_CUISINES = [
   { value: 'mediterranean', label: 'Середземноморська' },
   { value: 'american', label: 'Американська' },
   { value: 'middle_eastern', label: 'Близькосхідна' },
-]
-
-export const COOKING_METHODS = [
-  { value: 'boiling', label: 'Варіння' },
-  { value: 'frying', label: 'Смаження' },
-  { value: 'baking', label: 'Запікання' },
-  { value: 'steaming', label: 'На парі' },
-  { value: 'grilling', label: 'На грилі' },
-  { value: 'stewing', label: 'Тушкування' },
-  { value: 'soaking', label: 'Замочування' },
-  { value: 'fresh', label: 'Без термообробки' },
 ]
 
 export const DIFFICULTY_OPTIONS = [

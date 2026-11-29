@@ -4,15 +4,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '../node_modules/.cache/recipe-media-qa/node_modules/@electric-sql/pglite/dist/index.js';
 import { RECIPE_FILTER_GROUPS } from '../js/recipe-classification.js';
-import { DISH_TYPES, MEAL_TYPES, RECIPE_TAG_CODES, readRecipeClassification, recipeClassificationLabels } from '../js/recipe-classification-values.js';
-import { COOKING_METHODS } from '../admin-app/src/lib/types.ts';
+import {
+  COOKING_METHODS, DISH_TYPES, MEAL_TYPES, RECIPE_TAG_CODES, readRecipeClassification,
+  recipeClassificationLabels, recipeCookingMethodLabels,
+} from '../js/recipe-classification-values.js';
 import { generateRecipeTags } from '../admin-app/src/lib/auto-tags.ts';
 
 let passed = 0;
 async function check(name, fn) { await fn(); passed++; console.log('PASS ' + name); }
 await check('four meals, sixteen dish types, eight methods and seventeen tags in three locales', () => {
   for (const [group, options, count] of [
-    ['meal_types', MEAL_TYPES, 4], ['dish_types', DISH_TYPES, 16], ['cooking_method', COOKING_METHODS, 8],
+    ['meal_types', MEAL_TYPES, 4], ['dish_types', DISH_TYPES, 16], ['cooking_methods', COOKING_METHODS, 8],
   ]) {
     const site = RECIPE_FILTER_GROUPS.find(item => item.id === group).options;
     assert.equal(new Set(site.map(option => option.value)).size, count);
@@ -21,21 +23,26 @@ await check('four meals, sixteen dish types, eight methods and seventeen tags in
   }
   assert.equal(new Set(RECIPE_TAG_CODES).size, 17);
   assert.deepEqual(recipeClassificationLabels({ meal_types: ['snack'], dish_types: ['bakery'] }, 'pl'), ['Przekąska', 'Wypieki']);
+  assert.deepEqual(recipeCookingMethodLabels({ cooking_methods: ['boiling', 'frying'] }, 'pl'), ['Gotowanie', 'Smażenie']);
 });
 await check('legacy drafts support both sources and do not repopulate explicitly cleared values', () => {
-  assert.deepEqual(readRecipeClassification({ category: 'dessert', type: 'casserole' }), {
-    meal_types: [], dish_types: ['casserole', 'dessert'],
+  assert.deepEqual(readRecipeClassification({ category: 'dessert', type: 'casserole', cooking_method: 'boiling' }), {
+    meal_types: [], dish_types: ['casserole', 'dessert'], cooking_methods: ['boiling'],
   });
-  assert.deepEqual(readRecipeClassification({ category: 'dinner', type: 'smoothie', meal_types: [], dish_types: [] }), {
-    meal_types: [], dish_types: [],
+  assert.deepEqual(readRecipeClassification({
+    category: 'dinner', type: 'smoothie', cooking_method: 'frying',
+    meal_types: [], dish_types: [], cooking_methods: [],
+  }), {
+    meal_types: [], dish_types: [], cooking_methods: [],
   });
 });
 await check('automatic dietary suggestions use the tag codes understood by the catalogue', () => {
-  const tags = generateRecipeTags([{ product_id: 1, product_name: 'chicken', quantity: 100, unit: 'g' }], ['lunch'], ['salad'], 'fresh');
+  const tags = generateRecipeTags([{ product_id: 1, product_name: 'chicken', quantity: 100, unit: 'g' }], ['lunch'], ['salad'], ['baking', 'frying']);
   assert.ok(tags.includes('high_protein'));
   assert.ok(tags.includes('low_carb'));
   assert.ok(tags.includes('gluten_free'));
   assert.ok(!tags.includes('vegetarian'));
+  assert.ok(tags.includes('baked') && tags.includes('fried'));
 });
 
 const db = new PGlite();
@@ -324,6 +331,71 @@ try {
         [{ code: 'no_power' }, { code: 'quick' }]);
       await tx.rollback();
     });
+  });
+
+  const cookingMethods = await readSql('migrations/20261129_1830_recipe_cooking_methods');
+  const revertCookingMethods = await readSql('migrations/20261129_1830_recipe_cooking_methods_rollback');
+  const recipeMethods = async id => (await db.query(
+    'SELECT cooking_method, cooking_methods FROM recipes WHERE id=$1', [id]
+  )).rows[0];
+
+  await check('cooking methods backfill preserves the original recipes, links and unknown scalar values', async () => {
+    await db.exec("UPDATE recipes SET cooking_method='boiling' WHERE id=11; UPDATE recipes SET cooking_method='poaching' WHERE id=15;");
+    const before = await snapshot();
+    await db.exec(cookingMethods.replaceAll('\n', '\r\n'));
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await recipeMethods(11), { cooking_method: 'boiling', cooking_methods: ['boiling'] });
+    assert.deepEqual(await recipeMethods(15), { cooking_method: 'poaching', cooking_methods: [] });
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
+    await assert.rejects(db.exec(cookingMethods), /вже застосовано/);
+    await db.exec('ROLLBACK;');
+  });
+
+  await check('new and older recipe writers preserve method choices through moderation', async () => {
+    await db.exec("INSERT INTO recipes(id,cooking_method) VALUES (21,'baking'); UPDATE recipes SET cooking_method='soaking' WHERE id=21;");
+    assert.deepEqual(await recipeMethods(21), { cooking_method: 'soaking', cooking_methods: ['soaking'] });
+    await db.exec("INSERT INTO recipes(id,cooking_methods) VALUES (22,'{frying,stewing}');");
+    assert.deepEqual(await recipeMethods(22), { cooking_method: 'frying', cooking_methods: ['frying','stewing'] });
+
+    await db.exec('SET ROLE service_role;');
+    await assert.rejects(rpc(10, owner, { cooking_methods: ['boiling','boiling'] }), /recipes_cooking_methods_valid/);
+    await rpc(10, owner, { cooking_methods: ['boiling','frying'] }, { steps: 'Boil, then fry.' });
+    await rpc(10, owner, { cooking_method: 'baking' });
+    await db.exec('RESET ROLE;');
+    assert.deepEqual(await recipeMethods(10), { cooking_method: 'boiling', cooking_methods: ['boiling','frying'] });
+    assert.ok((await db.query(
+      "SELECT 1 FROM recipe_pending_updates WHERE recipe_id=10 AND changes->>'steps'='Boil, then fry.'"
+    )).rows.length);
+
+    await assert.rejects(db.exec(revertCookingMethods), /збереження множинного вибору/);
+    await db.exec("ROLLBACK; SET ROLE service_role;");
+    await rpc(10, owner, { cooking_methods: [] });
+    await db.exec('RESET ROLE;');
+    assert.deepEqual(await recipeMethods(10), { cooking_method: null, cooking_methods: [] });
+  });
+
+  await check('methods filter recipes by any selected method and keep other groups and visibility in effect', async () => {
+    await db.transaction(async tx => {
+      await tx.exec(`
+        UPDATE recipes SET meal_types='{breakfast}', cooking_methods='{frying,boiling}' WHERE id=12;
+        UPDATE recipes SET meal_types='{breakfast}', cooking_methods='{frying}' WHERE id=13;
+        SET LOCAL ROLE anon;
+      `);
+      const ids = async methods => (await tx.query(
+        "SELECT id FROM recipes WHERE cooking_methods && $1::text[] AND meal_types && '{breakfast}' ORDER BY id",
+        [methods]
+      )).rows.map(row => row.id);
+      assert.deepEqual(await ids(['boiling']), [12]);
+      assert.deepEqual(await ids(['frying']), [12]);
+      assert.deepEqual(await ids(['boiling','frying']), [12]);
+      assert.deepEqual(await ids(['stewing']), []);
+      await tx.rollback();
+    });
+    await db.exec("DELETE FROM recipes WHERE id IN (21,22);");
+    await db.exec(revertCookingMethods);
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
+    assert.equal((await db.query("SELECT cooking_method FROM recipes WHERE id=15")).rows[0].cooking_method, 'poaching');
+    await assert.rejects(db.query('SELECT cooking_methods FROM recipes'), /does not exist/);
   });
 
   await check('two-phase rollback restores every original link and refuses to drop pre-backfill choices', async () => {
