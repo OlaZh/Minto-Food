@@ -1,10 +1,11 @@
 'use client'
 
 import { forwardRef, useEffect, useState } from 'react'
+import { Select } from '@base-ui/react/select'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2, Calculator, Tags } from 'lucide-react'
+import { Loader2, Calculator, Tags, Check, ChevronDown } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -842,6 +843,8 @@ export default function RecipeForm({ recipe, initialIngredients = [], fromModera
 }
 
 // ─── Reusable Select Field ─────────────────────────────────────
+const selectFieldClassName = 'w-full h-9 text-sm border border-gray-200 rounded-md px-2 bg-white focus:outline-none focus:ring-2 focus:ring-ring'
+
 interface SelectFieldProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
   label: string
   id: string
@@ -857,7 +860,7 @@ const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
         id={id}
         ref={ref}
         {...props}
-        className="w-full h-9 text-sm border border-gray-200 rounded-md px-2 bg-white focus:outline-none focus:ring-2 focus:ring-ring"
+        className={selectFieldClassName}
       >
         <option value="">— Не вибрано —</option>
         {currentValue && !options.some(option => option.value === currentValue) && (
@@ -880,27 +883,33 @@ function ClassificationField({ label, options, selected, onChange }: {
 
   return (
     <div className="min-w-0 space-y-1.5">
-      <span className="block text-xs font-medium">{label}</span>
-      <details name="recipe-classification" className="rounded-md border border-input bg-background text-sm">
-        <summary aria-label={summary ? `${label} — ${summary}` : label} title={summary} className="cursor-pointer px-2 py-2">
-          <span className="inline-block max-w-[calc(100%-1rem)] truncate align-bottom">{summary || '— Не вибрано —'}</span>
-        </summary>
-        <div role="group" aria-label={label} className="max-h-48 overflow-auto border-t border-input p-1">
-          {options.map(option => (
-            <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 hover:bg-accent">
-              <input
-                type="checkbox"
-                className="accent-primary"
-                checked={selected.includes(option.value)}
-                onChange={event => onChange(event.target.checked
-                  ? [...selected, option.value]
-                  : selected.filter(value => value !== option.value))}
-              />
-              <span>{option.ua}</span>
-            </label>
-          ))}
-        </div>
-      </details>
+      <Select.Root multiple value={selected} onValueChange={onChange}>
+        <Select.Label render={<Label className="text-xs" />}>{label}</Select.Label>
+        <Select.Trigger className={`${selectFieldClassName} flex items-center justify-between gap-2 text-left`}>
+          <span className="min-w-0 truncate" title={summary}>{summary || '— Не вибрано —'}</span>
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        </Select.Trigger>
+        <Select.Portal>
+          <Select.Positioner align="start" sideOffset={4} alignItemWithTrigger={false} className="z-50">
+            <Select.Popup className="w-(--anchor-width) rounded-md border border-gray-200 bg-white text-sm shadow-md">
+              <Select.List className="max-h-[min(12rem,var(--available-height))] overflow-y-auto p-1">
+                {options.map(option => (
+                  <Select.Item
+                    key={option.value}
+                    value={option.value}
+                    className="group flex min-h-9 cursor-pointer items-center gap-2 rounded px-2 py-1 outline-none data-highlighted:bg-accent"
+                  >
+                    <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input group-data-selected:border-primary group-data-selected:bg-primary group-data-selected:text-primary-foreground">
+                      <Select.ItemIndicator><Check className="size-3.5" /></Select.ItemIndicator>
+                    </span>
+                    <Select.ItemText>{option.ua}</Select.ItemText>
+                  </Select.Item>
+                ))}
+              </Select.List>
+            </Select.Popup>
+          </Select.Positioner>
+        </Select.Portal>
+      </Select.Root>
     </div>
   )
 }
