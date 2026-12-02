@@ -12,9 +12,9 @@ import { generateRecipeTags } from '../admin-app/src/lib/auto-tags.ts';
 
 let passed = 0;
 async function check(name, fn) { await fn(); passed++; console.log('PASS ' + name); }
-await check('four meals, sixteen dish types, eight methods and seventeen tags in three locales', () => {
+await check('four meals, sixteen dish types, nine methods and seventeen tags in three locales', () => {
   for (const [group, options, count] of [
-    ['meal_types', MEAL_TYPES, 4], ['dish_types', DISH_TYPES, 16], ['cooking_methods', COOKING_METHODS, 8],
+    ['meal_types', MEAL_TYPES, 4], ['dish_types', DISH_TYPES, 16], ['cooking_methods', COOKING_METHODS, 9],
   ]) {
     const site = RECIPE_FILTER_GROUPS.find(item => item.id === group).options;
     assert.equal(new Set(site.map(option => option.value)).size, count);
@@ -24,6 +24,10 @@ await check('four meals, sixteen dish types, eight methods and seventeen tags in
   assert.equal(new Set(RECIPE_TAG_CODES).size, 17);
   assert.deepEqual(recipeClassificationLabels({ meal_types: ['snack'], dish_types: ['bakery'] }, 'pl'), ['Przekąska', 'Wypieki']);
   assert.deepEqual(recipeCookingMethodLabels({ cooking_methods: ['boiling', 'frying'] }, 'pl'), ['Gotowanie', 'Smażenie']);
+  const ovenMethods = { cooking_methods: ['baking', 'bread_and_pastry_baking'] };
+  assert.deepEqual(recipeCookingMethodLabels(ovenMethods, 'ua'), ['Запікання', 'Випікання']);
+  assert.deepEqual(recipeCookingMethodLabels(ovenMethods, 'en'), ['Roasting', 'Baking']);
+  assert.deepEqual(recipeCookingMethodLabels(ovenMethods, 'pl'), ['Pieczenie potraw', 'Pieczenie ciast i pieczywa']);
 });
 await check('legacy drafts support both sources and do not repopulate explicitly cleared values', () => {
   assert.deepEqual(readRecipeClassification({ category: 'dessert', type: 'casserole', cooking_method: 'boiling' }), {
@@ -37,7 +41,7 @@ await check('legacy drafts support both sources and do not repopulate explicitly
   });
 });
 await check('automatic dietary suggestions use the tag codes understood by the catalogue', () => {
-  const tags = generateRecipeTags([{ product_id: 1, product_name: 'chicken', quantity: 100, unit: 'g' }], ['lunch'], ['salad'], ['baking', 'frying']);
+  const tags = generateRecipeTags([{ product_id: 1, product_name: 'chicken', quantity: 100, unit: 'g' }], ['lunch'], ['salad'], ['bread_and_pastry_baking', 'frying']);
   assert.ok(tags.includes('high_protein'));
   assert.ok(tags.includes('low_carb'));
   assert.ok(tags.includes('gluten_free'));
@@ -372,6 +376,35 @@ try {
     await rpc(10, owner, { cooking_methods: [] });
     await db.exec('RESET ROLE;');
     assert.deepEqual(await recipeMethods(10), { cooking_method: null, cooking_methods: [] });
+  });
+
+  await check('bread and pastry baking has its own method and preserves existing oven classifications', async () => {
+    const addBaking = await readSql('migrations/20261202_1400_recipe_bread_and_pastry_baking');
+    const revertBaking = await readSql('migrations/20261202_1400_recipe_bread_and_pastry_baking_rollback');
+    const recipeRows = async () => (await db.query('SELECT * FROM recipes ORDER BY id')).rows;
+    const before = await recipeRows();
+    await db.exec(addBaking);
+    assert.deepEqual(await recipeRows(), before);
+    assert.deepEqual(await rpcPermissions(), serviceOnly);
+
+    await db.exec(`
+      INSERT INTO recipes(id,cooking_methods) VALUES (23,'{bread_and_pastry_baking}');
+      INSERT INTO recipes(id,cooking_method) VALUES (24,'baking');
+    `);
+    assert.deepEqual(await recipeMethods(23), { cooking_method: 'bread_and_pastry_baking', cooking_methods: ['bread_and_pastry_baking'] });
+    assert.deepEqual(await recipeMethods(24), { cooking_method: 'baking', cooking_methods: ['baking'] });
+    const matching = (await db.query(
+      "SELECT id FROM recipes WHERE cooking_methods && ARRAY['bread_and_pastry_baking']"
+    )).rows;
+    assert.deepEqual(matching, [{ id: 23 }]);
+    await assert.rejects(db.exec(revertBaking), /збереження рецептів із методом/);
+    await db.exec('ROLLBACK; DELETE FROM recipes WHERE id IN (23,24);');
+    await db.exec(revertBaking);
+    assert.deepEqual(await recipeRows(), before);
+    await assert.rejects(
+      db.exec("INSERT INTO recipes(id,cooking_methods) VALUES (23,'{bread_and_pastry_baking}');"),
+      /recipes_cooking_methods_valid/
+    );
   });
 
   await check('methods filter recipes by any selected method and keep other groups and visibility in effect', async () => {

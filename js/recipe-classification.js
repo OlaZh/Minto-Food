@@ -15,8 +15,8 @@ const DISH_ICONS = {
   dessert: iconCakeSlice, bakery: iconBread, appetizer: iconSideDish, pizza: iconPlate,
 };
 const COOKING_METHOD_ICONS = {
-  boiling: iconBoil, frying: iconOmelet, baking: iconOven, steaming: iconSteam,
-  grilling: iconGrill, stewing: iconStew, soaking: iconSoak, fresh: iconLeafRaw,
+  boiling: iconBoil, frying: iconOmelet, baking: iconOven, bread_and_pastry_baking: iconBread,
+  steaming: iconSteam, grilling: iconGrill, stewing: iconStew, soaking: iconSoak, fresh: iconLeafRaw,
 };
 
 export const RECIPE_FILTER_GROUPS = [
