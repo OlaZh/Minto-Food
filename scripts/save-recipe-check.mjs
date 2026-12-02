@@ -308,7 +308,7 @@ scenario = {};
   const res = mockRes();
   const meal_types = ['breakfast', 'snack'];
   const dish_types = ['casserole', 'dessert'];
-  const cooking_methods = ['boiling', 'frying'];
+  const cooking_methods = ['baking', 'bread_and_pastry_baking'];
   await handler({ method: 'POST', headers: { authorization: 'Bearer x' },
     body: { recipe: { name_ua: 'Запіканка', meal_types, dish_types, cooking_methods,
       category: 'dinner', type: 'soup', cooking_method: 'baking' }, isPublicSubmission: false } }, res);
