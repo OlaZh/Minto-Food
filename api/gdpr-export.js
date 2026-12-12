@@ -2,7 +2,7 @@
 // Route: GET /api/gdpr-export
 // Auth: Bearer token у Authorization header (Supabase JWT)
 //
-// Повертає JSON з усіма даними юзера.
+// Повертає погоджений склад даних юзера; retention і live QA — у QA-плані.
 // Вимагає SUPABASE_SERVICE_ROLE_KEY у Vercel env vars.
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://xpaibteyntflrixmigfx.supabase.co';
@@ -35,6 +35,20 @@ async function verifyJwt(token) {
   return res.json();
 }
 
+// IDs come only from owner-scoped database results, never request parameters.
+// Keep filters bounded so a large collection does not exceed URL limits.
+async function queryRelated(table, column, ids, select = '*', extra = '') {
+  const rows = [];
+  const uniqueIds = [...new Set(ids)];
+  for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+    const values = uniqueIds.slice(offset, offset + 100)
+      .map(id => encodeURIComponent(JSON.stringify(String(id)))).join(',');
+    rows.push(...await query(table,
+      `${column}=in.(${values})&select=${select}${extra}`, SERVICE_KEY));
+  }
+  return rows;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -58,20 +72,20 @@ export default async function handler(req, res) {
   const uid = user.id;
   const uidFilter = `user_id=eq.${uid}`;
 
-  // GDPR Art. 15/20 — export має містити ВСІ персональні дані юзера,
-  // включно з health-даними (user_profiles, meals, water, weight_records, user_activities)
+  // Owner-scoped records, including health data and archived recipes.
   let profile, healthProfile, recipes, cookbooks, meals, water, weekMeals,
       weightRecords, userActivities, streaks, shoppingLists, shoppingItems, gdprRequests,
       scannedCorrections, scannedNameCorrections, pendingUpdates, recipeReports,
-      recipeRatings, apiRateLimits;
+      recipeRatings, apiRateLimits, cookbookRecipes, recipeIngredients,
+      imageModerationLog, adminActions, recipeSources;
   try {
     [profile, healthProfile, recipes, cookbooks, meals, water, weekMeals,
      weightRecords, userActivities, streaks, shoppingLists, shoppingItems, gdprRequests,
      scannedCorrections, scannedNameCorrections, pendingUpdates, recipeReports,
-     recipeRatings, apiRateLimits] = await Promise.all([
+     recipeRatings, apiRateLimits, imageModerationLog, recipeSources] = await Promise.all([
       query('profiles', `id=eq.${uid}`, SERVICE_KEY),
       query('user_profiles', uidFilter, SERVICE_KEY),
-      query('recipes',  `${uidFilter}&deleted_at=is.null`, SERVICE_KEY),
+      query('recipes', uidFilter, SERVICE_KEY),
       query('cookbooks', uidFilter, SERVICE_KEY),
       query('meals', uidFilter, SERVICE_KEY),
       query('water', uidFilter, SERVICE_KEY),
@@ -85,10 +99,24 @@ export default async function handler(req, res) {
       query('scanned_product_corrections', uidFilter, SERVICE_KEY),
       query('scanned_product_name_corrections', uidFilter, SERVICE_KEY),
       query('recipe_pending_updates', uidFilter, SERVICE_KEY),
-      query('recipe_reports', uidFilter, SERVICE_KEY),
+      query('recipe_reports', `reporter_id=eq.${uid}`, SERVICE_KEY),
       query('recipe_ratings', uidFilter, SERVICE_KEY),
       query('api_rate_limits', uidFilter, SERVICE_KEY),
+      query('image_moderation_log', `${uidFilter}&select=id,recipe_id,provider,nsfw_score,decision,overridden_at,created_at`, SERVICE_KEY),
+      query('recipe_sources', `${uidFilter}&select=id,recipe_id,source_url,files,cover_path,created_at,retired_at`, SERVICE_KEY),
     ]);
+
+    const recipeIds = recipes.map(recipe => recipe.id);
+    const adminSelect = 'id,target_table,target_id,action_type,created_at';
+    const [bookLinks, ingredients, profileActions, recipeActions] = await Promise.all([
+      queryRelated('cookbook_recipes', 'cookbook_id', cookbooks.map(book => book.id), 'cookbook_id,recipe_id'),
+      queryRelated('recipe_ingredients_raw', 'recipe_id', recipeIds),
+      query('admin_actions', `target_table=eq.profiles&target_id=eq.${uid}&select=${adminSelect}`, SERVICE_KEY),
+      queryRelated('admin_actions', 'target_id', recipeIds, adminSelect, '&target_table=eq.recipes'),
+    ]);
+    cookbookRecipes = bookLinks;
+    recipeIngredients = ingredients;
+    adminActions = [...profileActions, ...recipeActions];
   } catch (err) {
     console.error('GDPR export failed:', err);
     // Логуємо невдалу спробу — НЕ віддаємо неповний архів як успіх
@@ -122,6 +150,11 @@ export default async function handler(req, res) {
     recipe_reports: recipeReports,
     recipe_ratings: recipeRatings,
     api_rate_limits: apiRateLimits,
+    cookbook_recipes: cookbookRecipes,
+    recipe_ingredients_raw: recipeIngredients,
+    image_moderation_log: imageModerationLog,
+    admin_actions: adminActions,
+    recipe_sources: recipeSources,
   };
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

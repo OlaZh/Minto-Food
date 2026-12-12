@@ -758,7 +758,8 @@ footer
   - `weight_records`, `activities`, `streaks`;
   - `shopping_lists`, `shopping_items`, `gdpr_requests`;
   - `scanned_product_corrections`, `scanned_product_name_corrections`;
-  - `recipe_pending_updates`, `recipe_reports`.
+  - `recipe_pending_updates`, `recipe_reports`, `recipe_ratings`, `api_rate_limits`;
+  - `cookbook_recipes`, `recipe_ingredients_raw`, `image_moderation_log`, `admin_actions`, `recipe_sources`.
 - [ ] Перевірити, що у `gdpr_requests` з'явився свіжий успішний export:
 
 ```sql

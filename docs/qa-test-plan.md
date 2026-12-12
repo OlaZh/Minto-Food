@@ -205,7 +205,7 @@
 - [x] **SEC-01:** handler повертає `500` без `CRON_SECRET` і `401` без правильного Bearer до будь-якого Supabase-запиту; regression-тест `npm run test:gdpr-cron` додано 01.08.2026.
 - [x] **DEP-10:** PASS — `CRON_SECRET` додано як Sensitive Production env; live cron без Bearer повертає `401`.
 - [x] **DEP-11:** PASS — live cron із неправильним Bearer повертає `401`.
-- [ ] **DEP-12:** READY — блокер усунуто, але авторизований hard-delete не запускався без read-only preflight прострочених заявок.
+- [x] **DEP-12:** PASS для чотирьох погоджених тестових акаунтів, 06.10.2026. Після read-only preflight користувачка запустила cron у Vercel; фінальний запуск о 15:19 Europe/Warsaw — HTTP 200 і чотири `deleted user` без помилок у наданих логах.
 
 ---
 
@@ -401,14 +401,20 @@
 ### GDPR export — поточний контракт
 
 - [ ] **GDPR-01:** download має ім'я `mintofood-export-XXXXXXXX.json`, `Content-Type: application/json`, `Cache-Control: no-store`.
-- [ ] **GDPR-02:** export містить `exported_at`, `user_id`, `email`, `profile`, `health_profile`, `recipes`, `cookbooks`, `meals`, `water`, `week_meals`, `weight_records`, `activities`, `streaks`, `shopping_lists`, `shopping_items`, `gdpr_requests`, `scanned_product_corrections`, `scanned_product_name_corrections`, `recipe_pending_updates`, `recipe_reports`, `recipe_ratings`, `api_rate_limits`.
+- [ ] **GDPR-02:** export містить `exported_at`, `user_id`, `email`, `profile`, `health_profile`, `recipes`, `cookbooks`, `meals`, `water`, `week_meals`, `weight_records`, `activities`, `streaks`, `shopping_lists`, `shopping_items`, `gdpr_requests`, `scanned_product_corrections`, `scanned_product_name_corrections`, `recipe_pending_updates`, `recipe_reports`, `recipe_ratings`, `api_rate_limits`, `cookbook_recipes`, `recipe_ingredients_raw`, `image_moderation_log`, `admin_actions`, `recipe_sources`.
 - [ ] **GDPR-03:** у `gdpr_requests` створено `type='export'`, `status='completed'`; failed export не повертає частковий JSON як success.
 
 ### GDPR export — блокери до повного PASS
 
 - **BLOCKED-GDPR-01 — FIXED LOCAL, 06.10.2026:** після погодження користувачкою `gdpr-export.js` додає секції `recipe_ratings` і `api_rate_limits`, обидві з фільтром `user_id` власника перевіреного токена. `node --no-warnings --test scripts/gdpr-export-check.mjs` — 5/5 PASS: власник, відхилення відсутнього/невалідного токена та відмова від часткового експорту при помилці кожної нової таблиці. Запити Supabase імітовані; deployment і GDPR-04 на реальних рядках ще не підтверджені.
-- **DECISION-GDPR-01:** погодити й задокументувати export/retention для `cookbook_recipes`, recipe ingredient relations, `image_moderation_log`, archived recipes (`deleted_at != null`) і admin audit data. До цього не писати “експорт містить усі персональні дані”.
+- **DECISION-GDPR-01 — EXPORT APPROVED / FIXED LOCAL, 06.10.2026:** користувачка погодила включення власних архівних рецептів, зв'язків власних книг (`cookbook_recipes`: `cookbook_id`, `recipe_id`), рядків `recipe_ingredients_raw` власних рецептів і метаданих власних `recipe_sources` (`id`, `recipe_id`, `source_url`, `files`, `cover_path`, `created_at`, `retired_at`). Секція `recipes` більше не відсіює `deleted_at != null`. Файли Storage не завантажуються й signed URL не створюються.
+  - `image_moderation_log`: фільтр власного `user_id`; тільки `id`, `recipe_id`, `provider`, `nsfw_score`, `decision`, `overridden_at`, `created_at`, без `raw` та `overridden_by`.
+  - `admin_actions`: тільки дії з `target_table=profiles` і `target_id` власника або `target_table=recipes` і ID власних рецептів. Поля: `id`, `target_table`, `target_id`, `action_type`, `created_at`; без `admin_id` та `payload`. Дії щодо остаточно видалених рецептів, власність яких уже не можна встановити з `recipes`, цей контракт не охоплює.
+  - `node --no-warnings --test scripts/gdpr-export-check.mjs` — 12/12 PASS з імітацією Supabase: власність зв'язків, архів, виключення службових полів, порожні колекції, auth і відмова від часткового експорту при помилці нових таблиць.
+  - **Відкрито:** чинна схема `recipe_ingredients_raw`/`cookbook_recipes` не звірена live (підключення для schema-запиту недоступне); deployment, GDPR-04, експорт самих файлів і retention/delete-policy не підтверджені. Чинний helper запитує одну сторінку REST: повнота при перевищенні серверного ліміту рядків не підтверджена. Не писати “експорт містить усі персональні дані”.
 - [ ] **GDPR-04:** після погодженого виправлення повторити export і підтвердити нові секції реальними seeded rows.
+
+GDPR export опубліковано: deployment `dpl_J85qJRonyALbQtZG4rmp2FLHz7qG`, READY, alias `https://minto-food.vercel.app`, [deployment](https://vercel.com/olazhs-projects/minto-food/J85qJRonyALbQtZG4rmp2FLHz7qG). Snapshot HEAD `fcbf068` з актуальними `api/gdpr-export.js` і перевіреним cron. Включено погоджені додаткові секції та фільтр `recipe_reports.reporter_id`; це оновлює попередні історичні записи «export ще не опубліковано». Локальні export-тести 12/12 PASS, API lint CLEAN. Live smoke: no-token 401 Unauthorized, invalid-token 401 Invalid token, POST 405 Method not allowed; homepage 200. Авторизоване завантаження, реальні рядки нових секцій, приватність між двома акаунтами й повнота великих колекцій залишаються відкритими.
 
 ### Cookie consent
 
@@ -532,13 +538,28 @@
 
 ### Hard delete — після живих DEP-10…DEP-12 і явного підтвердження
 
+Локальні регресії: `node --no-warnings --test scripts/gdpr-cron-check.mjs scripts/gdpr-auth-retry-check.mjs` — 11/11 PASS після прибирання дублюючих перевірок. Збережено захист cron, блокування видалення при Storage/app-помилках, Auth 404, помилку фіналізації, SQL+cron retry, grace period, RPC access і rollback. Це не live DEL PASS.
+
+- **BLOCKED-DEL-02 — FIXED LOCAL, 06.10.2026:** погоджено збереження due-профілю до успішного Auth DELETE. Наданий користувачкою live SQL підтвердив v3-функцію та `profiles_id_fkey` без CASCADE; окремо погоджено зміну FK на `ON DELETE CASCADE`. Міграція `20261006_1000_gdpr_auth_retry.sql` зберігає профіль у RPC і додає CASCADE; Auth DELETE автоматично видаляє профіль, cron завершує залишкове очищення. Rollback відновлює функцію v3 та вихідний FK без CASCADE. Застосування SQL, deployment і live DEL-09/11 відкриті.
+
+Користувачка підтвердила виконання міграції результатом `Success. No rows returned` і read-only postflight: `cascade_enabled=true`, `profile_preserved_for_retry=true`. Read-only preflight повернув чотири due-акаунти; користувачка підтвердила, що це тестові акаунти.
+
+Deployment cron 06.10.2026: `dpl_2Fz66HEmHEgitq6tSumSNPwD8QPi`, READY, [Vercel deployment](https://vercel.com/olazhs-projects/minto-food/2Fz66HEmHEgitq6tSumSNPwD8QPi), alias `https://minto-food.vercel.app`. Опубліковано snapshot HEAD `fcbf068` з оновленим `api/cron/gdpr-hard-delete.js`; локальні додаткові секції GDPR export у цей реліз не включено. Live smoke: homepage 200; missing-secret і wrong-secret cron — 401 Unauthorized. Авторизований запуск не виконано: автоматична перевірка відхилила завантаження всього production env у локальний файл через широкий доступ до секретів; доступного браузера для Dashboard немає. Live DEL-09/11 залишаються відкритими.
+
+Порядок застосування: перед запуском звірити весь набір прострочених заявок; backup і staging перед цільовим середовищем. Призупинити cron на час застосування міграції й deploy сумісного handler, перевірити ізольований тестовий акаунт і відновити розклад. Для відкату призупинити cron, застосувати `20261006_1000_gdpr_auth_retry_rollback.sql` і повернути попередній handler. Відкат повертає старий ризик retry; видалених даних не відновлює. CASCADE застосовується до всіх Auth DELETE, не лише cron; інші FK можуть блокувати Auth DELETE, і така помилка залишає due-профіль для повтору. Чинний `gdpr_requests.status=completed` у RPC лишається статусом прикладного очищення, а не доказом Auth DELETE; старі акаунти без профілю автоматично не відновлюються.
+
 - [ ] **DEL-05:** зробити due тільки Delete User; повторно перевірити його UUID перед cron.
+- Live запуск користувачкою 06.10.2026 о 15:04 Europe/Warsaw: cron отримав 500; request `tbr65-1791291847832-1a63da69cbaf`, runtime messages у CLI порожні. Production env не мав `SUPABASE_URL`; handler повертає 500 `Missing env vars` перед будь-яким Supabase-запитом у такій конфігурації. Додано URL чинного клієнта `https://xpaibteyntflrixmigfx.supabase.co`, повторний deployment `dpl_95iNzRut4kZhDQHXixpZvthDbDtb` READY, alias `minto-food.vercel.app`. Потрібен повтор авторизованого live cron; успішне видалення ще не підтверджене.
 - [ ] **DEL-06:** unauth/wrong-secret cron → `401`; correct secret запускає job.
 - [ ] **DEL-07:** app data очищені: meals/water/week/weight/activity/streak/shopping/cookbooks/pending/raw ingredients/ratings/rate rows/reports/corrections/GDPR requests/profile.
 - [ ] **DEL-08:** private recipes видалені; public recipes збережені лише за погодженою anonymization policy та більше не мають user identity.
-- [ ] **DEL-09:** `auth.users` row видалений після успішного app cleanup.
+- [x] **DEL-09:** фінальний handler завершив app cleanup → Auth DELETE (або підтверджений 404) → завершення профілю для чотирьох тестових акаунтів. Evidence: надані користувачкою логи `deleted user` 06.10.2026 13:19:36…38 UTC (15:19 Europe/Warsaw), deployment `dpl_95iNzRut4kZhDQHXixpZvthDbDtb`. Окремий SQL postflight відсутності рядків не отримано.
+
+Фінальний live результат 06.10.2026: користувачка підтвердила застосування обох точкових SQL-fix (`author`, `reporter_id`). Чотири UUID з погодженого preflight мають `deleted user`, HTTP 200; сумарно очищено 2 streak rows і 4 rate-limit rows, решта лічильників — 0. Попередні записи про NOT RUN/відкритий запуск вище є історією до цього результату. DEL-07/08 із заповненими колекціями, DEL-10 retention та DEL-11 повтор після завершення залишаються відкритими; локальний export fix ще не опубліковано.
+- Надана live схема після повтору cron о 15:13 Europe/Warsaw підтвердила наступну невідповідність: `recipe_reports` має `reporter_id`, а не `user_id`. Підготовлено `20261006_1200_gdpr_reporter_fix.sql` і rollback; локальний GDPR export також фільтрує `reporter_id`. SQL+cron та export — 15/15 PASS зі схемою без `recipes.author` і з `recipe_reports.reporter_id`; власні скарги видаляються, чужі залишаються. Колонки прямих запитів очищення звірено з наданою схемою. Застосування reporter-fix і повтор live cron відкриті; export fix ще не опубліковано. Живі triggers/FK окремо цим schema-звітом не перевірені.
+- Повтор live cron 06.10.2026: усі чотири тестові акаунти отримали RPC 400/42703 — `column "author" of relation "recipes" does not exist`. Підготовлено коротку міграцію `20261006_1100_gdpr_recipe_author_fix.sql`, яка прибирає лише `author = NULL` з установленої функції, та rollback. SQL+cron 3/3 PASS на схемі без `recipes.author`; rollback відтворює помилку та підтверджує атомарний відкат RPC. Застосування fix у БД і повтор live cron відкриті. Попередній Storage cleanup виконується окремо й не відкочується разом із SQL RPC.
 - [ ] **DEL-10:** moderation/audit rows більше не містять deletable user identity згідно з погодженою retention policy.
-- [ ] **DEL-11:** повторний cron не падає й не зачіпає User A/B/Admin.
+- [ ] **DEL-11 — PARTIAL LIVE, 06.10.2026:** повтор після видалення чотирьох акаунтів о 15:24:08 Europe/Warsaw завершився HTTP 200 за 1.14s, request `k5sz8-1791293048483-5eedcef94309`, deployment `dpl_95iNzRut4kZhDQHXixpZvthDbDtb`. У наданому журналі немає нових error/deleted-user повідомлень; видно лише GET і POST зовнішніх API, що відповідає no-due-users гілці (висновок із коду/трасування, response JSON не надано). Повторний запуск без помилки підтверджений; незмінність User A/B/Admin окремим postflight не перевірена.
 - **BLOCKED-DEL-01:** hard-delete admin account окремо не вважати покритим, доки не погоджено retention/anonymization `admin_actions.admin_id` та інших admin audit references.
 
 ---

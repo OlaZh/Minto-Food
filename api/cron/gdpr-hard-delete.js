@@ -3,8 +3,9 @@
 // Знаходить юзерів з минулим grace period і повністю видаляє їх дані.
 //
 // Послідовність:
-//   1. RPC hard_delete_user_data() — видаляє всі прикладні дані
+//   1. RPC hard_delete_user_data() — очищає прикладні дані, зберігає due-профіль
 //   2. Supabase Admin API deleteUser() — видаляє запис auth.users
+//   3. Видаляє залишковий due-профіль (якщо Auth FK cascade його вже не видалив)
 //
 // Вимагає: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY і CRON_SECRET у Vercel env vars.
 
@@ -51,6 +52,15 @@ async function deleteAuthUser(userId) {
   }
 }
 
+async function deleteDueProfile(userId) {
+  const url = `${SUPABASE_URL}/rest/v1/profiles?id=eq.${userId}`
+    + `&deletion_scheduled_for=lte.${new Date().toISOString()}`;
+  const res = await fetch(url, { method: 'DELETE', headers: HEADERS });
+  if (!res.ok) {
+    throw new Error(`deleteDueProfile(${userId}): ${res.status} ${await res.text()}`);
+  }
+}
+
 export default async function handler(req, res) {
   // Vercel Cron передає Authorization: Bearer <CRON_SECRET>
   // Fail closed: відсутній server-side secret ніколи не вимикає захист endpoint.
@@ -87,6 +97,7 @@ export default async function handler(req, res) {
       await cleanupRecipeSources(SUPABASE_URL, HEADERS, userId);
       const deleted = await hardDeleteData(userId);
       await deleteAuthUser(userId);
+      await deleteDueProfile(userId);
       results.push({ userId, status: 'ok', deleted });
       console.log(`[gdpr-cron] deleted user ${userId}:`, deleted);
     } catch (err) {
