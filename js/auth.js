@@ -4,7 +4,7 @@
 // =============================================================
 
 import { supabase } from './supabaseClient.js';
-import { showToast, setButtonLoading } from './utils.js';
+import { escapeHTML, safeImageUrl, showToast, setButtonLoading } from './utils.js';
 import { lockScroll, unlockScroll } from './scroll-lock.js';
 import { t } from './i18n-apply.js';
 import { iconChevronDown, iconUser, iconShield, iconLogOut, iconEye } from './icons.js';
@@ -165,7 +165,7 @@ export async function initAuth(onAuthChange = null) {
             if (sessionStorage.getItem('mintofood:pending-recipe') &&
                 !location.pathname.endsWith('/recipes.html') &&
                 !location.pathname.endsWith('recipes.html')) {
-              location.href = 'recipes.html';
+              location.href = '/recipes.html';
             }
           } catch (_) {}
         })().catch((err) => console.error('[auth] SIGNED_IN handler failed:', err));
@@ -412,7 +412,7 @@ function updateAuthUI() {
       .slice(0, 2)
       .join('')
       .toUpperCase();
-    const avatarUrl = currentUser.user_metadata?.avatar_url || currentUser.user_metadata?.picture;
+    const avatarUrl = safeImageUrl(currentUser.user_metadata?.avatar_url || currentUser.user_metadata?.picture);
 
     // Ensure wrapper exists
     let wrap = document.getElementById('headerUserArea');
@@ -428,10 +428,10 @@ function updateAuthUI() {
     authBtnEl.removeAttribute('data-i18n');
     authBtnEl.href = '#';
     authBtnEl.innerHTML = `
-      <div class="header__avatar"${!avatarUrl ? ` data-initials="${initials}"` : ''}>
-        ${avatarUrl ? `<img src="${avatarUrl}" alt="${firstName}" class="header__avatar-img">` : ''}
+      <div class="header__avatar"${!avatarUrl ? ` data-initials="${escapeHTML(initials)}"` : ''}>
+        ${avatarUrl ? `<img src="${escapeHTML(avatarUrl)}" alt="${escapeHTML(firstName)}" class="header__avatar-img">` : ''}
       </div>
-      <span class="header__avatar-name">${firstName}</span>
+      <span class="header__avatar-name">${escapeHTML(firstName)}</span>
       ${iconChevronDown.replace('<svg ', '<svg class="header__avatar-chevron" width="12" height="12" aria-hidden="true" ')}
     `;
     authBtnEl.onclick = (e) => {
@@ -474,7 +474,7 @@ function ensureUserDropdown(wrap) {
   dropdown.className = 'header__user-dropdown';
   dropdown.setAttribute('hidden', '');
   dropdown.innerHTML = `
-    <a href="profile.html" class="header__user-dropdown-item">
+    <a href="/profile.html" class="header__user-dropdown-item">
       ${iconUser.replace('<svg ', '<svg width="16" height="16" aria-hidden="true" ')}
       ${t('authMyProfile')}
     </a>
@@ -666,7 +666,7 @@ function createAuthModalHTML() {
             </svg>
             ${t('authRegisterWithGoogle')}
           </button>
-          <p class="auth-modal__oauth-consent">${t('authOauthConsentBefore')} <a href="terms.html" target="_blank" rel="noopener">${t('authTermsLink')}</a> ${t('authConsentAnd')} <a href="privacy.html" target="_blank" rel="noopener">${t('authPrivacyLink')}</a>.</p>
+          <p class="auth-modal__oauth-consent">${t('authOauthConsentBefore')} <a href="/terms.html" target="_blank" rel="noopener">${t('authTermsLink')}</a> ${t('authConsentAnd')} <a href="/privacy.html" target="_blank" rel="noopener">${t('authPrivacyLink')}</a>.</p>
 
           <div class="auth-modal__divider">
             <span>${t('authOr')}</span>
@@ -693,7 +693,7 @@ function createAuthModalHTML() {
             <div class="form-group form-group--consent">
               <label class="form-group__consent-label">
                 <input type="checkbox" id="registerAgeConsent" />
-                <span>${t('authAgeConsentBefore')} <a href="terms.html" target="_blank" rel="noopener">${t('authTermsLink')}</a> ${t('authConsentAnd')} <a href="privacy.html" target="_blank" rel="noopener">${t('authPrivacyLink')}</a>.</span>
+                <span>${t('authAgeConsentBefore')} <a href="/terms.html" target="_blank" rel="noopener">${t('authTermsLink')}</a> ${t('authConsentAnd')} <a href="/privacy.html" target="_blank" rel="noopener">${t('authPrivacyLink')}</a>.</span>
               </label>
             </div>
             <p class="auth-modal__error" id="registerError" hidden></p>

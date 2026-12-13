@@ -122,9 +122,9 @@ async function init() {
   _recipe = recipe;
 
   // Паралельно: автор + інгредієнти
-  const [profileRes, ingRes, ratingRes] = await Promise.all([
+  const [authorRes, ingRes, ratingRes] = await Promise.all([
     recipe.user_id
-      ? supabase.from('profiles').select('display_name, full_name').eq('id', recipe.user_id).maybeSingle()
+      ? supabase.rpc('get_public_recipe_author_name', { p_recipe_id: recipe.id })
       : Promise.resolve({ data: null }),
     supabase
       .from('product_recipe')
@@ -136,7 +136,7 @@ async function init() {
   ]);
 
   const authorName  = recipe.user_id
-    ? profileRes.data?.display_name || profileRes.data?.full_name || null
+    ? authorRes.data ?? null
     : recipe.author_profile?.display_name || null;
   const ingredients = ingRes.data ?? [];
   const ratingSummary = ratingRes.data?.[0];
@@ -279,7 +279,7 @@ function _renderRecipe(recipe, authorName, ingredients) {
     </div>
     <footer class="rp-footer">
       <span>© Minto ${new Date().getFullYear()}</span>
-      <a href="recipes.html">${_t('allRecipes')}</a>
+      <a href="/recipes.html">${_t('allRecipes')}</a>
     </footer>
   `;
 
@@ -320,8 +320,8 @@ function _updateSaveCTA(loggedIn) {
       <p class="rp-cta__title">${_t('ctaTitleIn')}</p>
       <p class="rp-cta__sub">${_t('ctaSubIn')}</p>
       <div class="rp-cta__actions">
-        <a href="recipes.html?recipe=${_recipe.id}" class="btn btn--primary">${_t('ctaSave')}</a>
-        <a href="recipes.html" class="btn btn--ghost">${_t('ctaAll')}</a>
+        <a href="/recipes.html?recipe=${_recipe.id}" class="btn btn--primary">${_t('ctaSave')}</a>
+        <a href="/recipes.html" class="btn btn--ghost">${_t('ctaAll')}</a>
       </div>`;
   } else {
     el.innerHTML = `
@@ -330,7 +330,7 @@ function _updateSaveCTA(loggedIn) {
       <p class="rp-cta__sub">${_t('ctaSubOut')}</p>
       <div class="rp-cta__actions">
         <button class="btn btn--primary" id="rpCtaLogin">${_t('ctaLogin')}</button>
-        <a href="recipes.html" class="btn btn--ghost">${_t('ctaBrowse')}</a>
+        <a href="/recipes.html" class="btn btn--ghost">${_t('ctaBrowse')}</a>
       </div>`;
     document.getElementById('rpCtaLogin')
       ?.addEventListener('click', () => openAuthModal('login'));
@@ -346,7 +346,7 @@ function _show404() {
       <div class="rp-404__icon">${iconLeaf}</div>
       <h1 class="rp-404__title">${_t('notFoundTitle')}</h1>
       <p class="rp-404__sub">${_t('notFoundSub')}</p>
-      <a href="recipes.html" class="btn btn--primary">${_t('notFoundBtn')}</a>
+      <a href="/recipes.html" class="btn btn--primary">${_t('notFoundBtn')}</a>
     </div>`;
 }
 

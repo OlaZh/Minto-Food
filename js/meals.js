@@ -5,20 +5,16 @@ import { supabase } from './supabaseClient.js';
 import { initAuth, requireAuth } from './auth.js';
 import { initBarcodeScanner } from './barcode-scanner.js';
 import { decodeHTMLEntities, escapeHTML, getLocalDateString, showToast, setButtonLoading } from './utils.js';
-import { getDailyCaloriesNorm, getLang, setLang, getItem, setItem } from './storage.js';
+import { getLang, setLang, getItem, setItem } from './storage.js';
 import { showConfirmModal } from './ui-components.js';
 import { recipeClassificationLabels } from './recipe-classification-values.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   let currentSelectedDate = getLocalDateString();
-
-  // ================== AUTH ==================
-  await initAuth((event, user) => {
-    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
-      loadMealsFromSupabase(currentSelectedDate);
-      loadWaterFromSupabase(currentSelectedDate);
-    }
-  });
+  let currentUser;
+  let dayView = 0;
+  let mealsRequest = 0;
+  let waterRequest = 0;
 
   // ================== LANGUAGE ==================
   let lang = getLang();
@@ -55,34 +51,56 @@ document.addEventListener('DOMContentLoaded', async () => {
   let editingIndex = null;
 
   const summaryValue = document.querySelector('.day-summary__value');
-  const dayDateDisplay = document.getElementById('dayDate');
-
-  // ================== DAILY NORM ==================
-  const dailyNorm = getDailyCaloriesNorm();
 
   // ================== SUPABASE LOGIC ==================
 
-  async function loadMealsFromSupabase(date) {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+  function forUser(query, user = currentUser) {
+    return user ? query.eq('user_id', user.id) : query.is('user_id', null);
+  }
 
-    let query = supabase.from('meals').select('*').eq('date', date);
+  function clearMeals() {
+    Object.keys(mealsState).forEach((key) => (mealsState[key] = []));
+  }
 
-    if (user) {
-      query = query.eq('user_id', user.id);
-    } else {
-      query = query.is('user_id', null);
-    }
+  function resetDayView() {
+    ++dayView;
+    clearMeals();
+    closeModal();
+    closeCreateProductModal();
+    renderAllMeals();
+    renderSummary({ animate: false });
+    updateWaterUI(0);
+  }
 
-    const { data, error } = await query;
+  function loadDay() {
+    void loadMealsFromSupabase();
+    void loadWaterFromSupabase();
+  }
+
+  function setMealsUser(user) {
+    if (currentUser !== undefined && currentUser?.id === user?.id) return;
+    currentUser = user ?? null;
+    resetDayView();
+    const view = dayView;
+    window.setTimeout(() => {
+      if (view === dayView) loadDay();
+    }, 0);
+  }
+
+  async function loadMealsFromSupabase() {
+    const view = dayView;
+    const request = ++mealsRequest;
+    const { data, error } = await forUser(
+      supabase.from('meals').select('*').eq('date', currentSelectedDate),
+    );
+    if (view !== dayView || request !== mealsRequest) return;
 
     if (error) {
       console.error('Помилка Supabase:', error);
       return;
     }
 
-    Object.keys(mealsState).forEach((key) => (mealsState[key] = []));
+    clearMeals();
 
     if (data) {
       data.forEach((item) => {
@@ -102,24 +120,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     renderAllMeals();
     renderSummary();
-    loadWaterFromSupabase(date);
   }
 
   // --- ЛОГІКА ВОДИ ---
 
-  async function loadWaterFromSupabase(date) {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    let query = supabase.from('water').select('amount').eq('date', date);
-
-    if (user) {
-      query = query.eq('user_id', user.id);
-    } else {
-      query = query.is('user_id', null);
-    }
-
-    const { data, error } = await query;
+  async function loadWaterFromSupabase() {
+    const view = dayView;
+    const request = ++waterRequest;
+    const { data, error } = await forUser(
+      supabase.from('water').select('amount').eq('date', currentSelectedDate),
+    );
+    if (view !== dayView || request !== waterRequest) return;
     if (error) {
       console.error('Помилка води:', error);
       return;
@@ -130,69 +141,45 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function addWaterToSupabase(amount) {
-    if (!requireAuth()) return;
+    if (!requireAuth() || !currentUser) return;
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const view = dayView;
     const { error } = await supabase.from('water').insert([
       {
         amount: amount,
         date: currentSelectedDate,
-        user_id: user ? user.id : null,
+        user_id: currentUser.id,
       },
     ]);
 
-    if (!error) {
-      loadWaterFromSupabase(currentSelectedDate);
+    if (!error && view === dayView) {
+      loadWaterFromSupabase();
       import('./analytics.js').then(({ track }) => track('water_logged', { amount }));
     }
   }
 
   async function resetWaterDay() {
-    if (!requireAuth()) return;
+    if (!requireAuth() || !currentUser) return;
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    let query = supabase.from('water').delete().eq('date', currentSelectedDate);
-
-    if (user) {
-      query = query.eq('user_id', user.id);
-    } else {
-      query = query.is('user_id', null);
-    }
-
-    const { error } = await query;
-    if (!error) {
-      updateWaterUI(0);
+    const view = dayView;
+    const { error } = await forUser(supabase.from('water').delete().eq('date', currentSelectedDate));
+    if (!error && view === dayView) {
+      loadWaterFromSupabase();
     }
   }
 
   // --- КІНЕЦЬ ЛОГІКИ ВОДИ ---
 
   async function clearDay() {
-    if (!requireAuth()) return;
+    if (!requireAuth() || !currentUser) return;
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const view = dayView;
+    const { error } = await forUser(supabase.from('meals').delete().eq('date', currentSelectedDate));
 
-    let query = supabase.from('meals').delete().eq('date', currentSelectedDate);
-
-    if (user) {
-      query = query.eq('user_id', user.id);
-    } else {
-      query = query.is('user_id', null);
-    }
-
-    const { error } = await query;
-
-    if (!error) {
-      Object.keys(mealsState).forEach((mealKey) => {
-        mealsState[mealKey] = [];
-        renderMeal(mealKey);
-      });
+    if (!error && view === dayView) {
+      ++mealsRequest;
+      clearMeals();
+      renderAllMeals();
       renderSummary();
     }
   }
@@ -209,7 +196,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function pasteDay() {
-    if (!requireAuth()) return;
+    if (!requireAuth() || !currentUser) return;
 
     const saved = getItem('copied_day');
     if (!saved) {
@@ -219,20 +206,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const copiedMeals = typeof saved === 'string' ? JSON.parse(saved) : saved;
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const view = dayView;
+    const date = currentSelectedDate;
+    const user = currentUser;
 
     // Видаляємо поточний день
-    let deleteQuery = supabase.from('meals').delete().eq('date', currentSelectedDate);
-    if (user) {
-      deleteQuery = deleteQuery.eq('user_id', user.id);
-    } else {
-      deleteQuery = deleteQuery.is('user_id', null);
-    }
-    const { error: deleteError } = await deleteQuery;
+    const { error: deleteError } = await forUser(supabase.from('meals').delete().eq('date', date), user);
     if (deleteError) {
-      showToast(t('pasteError'), 'error');
+      if (view === dayView) showToast(t('pasteError'), 'error');
       return;
     }
 
@@ -248,8 +229,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           protein: item.protein,
           fat: item.fat,
           carbs: item.carbs,
-          date: currentSelectedDate,
-          user_id: user ? user.id : null,
+          date,
+          user_id: user.id,
         });
       });
     });
@@ -260,9 +241,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const { error: insertError } = await supabase.from('meals').insert(rows);
+    if (view !== dayView) return;
     if (!insertError) {
-      await loadMealsFromSupabase(currentSelectedDate);
-      showToast(t('dayPasted'));
+      await loadMealsFromSupabase();
+      if (view === dayView) showToast(t('dayPasted'));
     } else {
       showToast(t('pasteError'), 'error');
     }
@@ -287,7 +269,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       li.innerHTML = `
       <div class="meal__recipe-line">
         <div class="meal__recipe-info">
-          <div class="meal__recipe-name">${item.name}</div>
+          <div class="meal__recipe-name">${escapeHTML(item.name)}</div>
           <div class="meal__recipe-kcal">
             ${Math.round(item.kcal)} ${t('kcal')} ·
             ${t('protein')} ${Math.round(item.protein)} ·
@@ -316,7 +298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ================== SUMMARY ==================
-  function renderSummary() {
+  function renderSummary(options) {
     const total = Object.values(mealsState)
       .flat()
       .reduce(
@@ -334,41 +316,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       summaryValue.textContent = `${Math.round(total.kcal)} ${t('kcal')} · ${t('protein')} ${Math.round(total.protein)} · ${t('fat')} ${Math.round(total.fat)} · ${t('carbs')} ${Math.round(total.carbs)}`;
     }
 
-    const progress = dailyNorm ? total.kcal / dailyNorm : 0;
-
-    updateStats({
-      ...total,
-      dailyNorm,
-      progress,
-    });
+    updateStats(total, options);
   }
 
   // ================== DELETE CONFIRM ==================
   function openDeleteConfirm(mealKey, index) {
+    const itemToDelete = mealsState[mealKey][index];
+    const view = dayView;
     showConfirmModal({
       title: t('deleteConfirmTitle'),
       confirmText: t('yes'),
       onConfirm: async () => {
-        const itemToDelete = mealsState[mealKey][index];
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-
-        let query = supabase.from('meals').delete().eq('id', itemToDelete.id);
-
-        if (user) {
-          query = query.eq('user_id', user.id);
-        } else {
-          query = query.is('user_id', null);
-        }
-
-        const { error } = await query;
-
-        if (!error) {
-          mealsState[mealKey].splice(index, 1);
-          renderMeal(mealKey);
-          renderSummary();
-        }
+        if (view !== dayView || !itemToDelete) return;
+        const { error } = await forUser(supabase.from('meals').delete().eq('id', itemToDelete.id));
+        if (!error && view === dayView) await loadMealsFromSupabase();
       },
     });
   }
@@ -604,6 +565,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function closeModal() {
+    clearTimeout(searchTimeout);
     modal.classList.remove('is-open');
     activeMealKey = null;
     selectedFood = null;
@@ -646,6 +608,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function performSearch(query) {
+    const view = dayView;
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -716,6 +679,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       .select('*')
       .or(`name_ua.ilike.%${query}%,name_en.ilike.%${query}%,name_pl.ilike.%${query}%`)
       .limit(20);
+
+    if (view !== dayView || !activeMealKey || nameInput.value.trim().toLowerCase() !== query) return;
 
     // ========== 3. ОБ'ЄДНАННЯ І ДЕДУПЛІКАЦІЯ ==========
     const seenProductIds = new Set();
@@ -1132,7 +1097,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function addSelectedFood() {
-    if (!requireAuth()) return;
+    if (!requireAuth() || !currentUser) return;
     if (!activeMealKey || !selectedFood) return;
 
     const grams = Number(weightInput.value);
@@ -1151,9 +1116,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       carbs: Number((selectedFood.carbs * factor).toFixed(1)),
     };
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const view = dayView;
+    const user = currentUser;
+    const food = selectedFood;
+    const isEditing = editingIndex !== null;
 
     const payload = {
       meal_type: activeMealKey,
@@ -1164,30 +1130,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       fat: newItem.fat,
       carbs: newItem.carbs,
       date: currentSelectedDate,
-      user_id: user ? user.id : null,
+      user_id: user.id,
     };
 
     let error;
 
-    if (editingIndex !== null && selectedFood.id) {
-      let query = supabase.from('meals').update(payload).eq('id', selectedFood.id);
-      if (user) {
-        query = query.eq('user_id', user.id);
-      } else {
-        query = query.is('user_id', null);
-      }
-      ({ error } = await query);
+    if (isEditing && food.id) {
+      ({ error } = await forUser(supabase.from('meals').update(payload).eq('id', food.id), user));
     } else {
       ({ error } = await supabase.from('meals').insert([payload]));
     }
 
-    if (!error) {
-      await maybeSaveBarcodeCorrection(selectedFood, user);
-      if (editingIndex === null) {
-        import('./analytics.js').then(({ track }) => track('meal_logged', { meal_type: activeMealKey }));
+    if (!error && currentUser?.id === user.id) {
+      await maybeSaveBarcodeCorrection(food, user);
+      if (view !== dayView) return;
+      if (!isEditing) {
+        import('./analytics.js').then(({ track }) => track('meal_logged', { meal_type: payload.meal_type }));
       }
-      closeModal();
-      await loadMealsFromSupabase(currentSelectedDate);
+      if (selectedFood === food) closeModal();
+      await loadMealsFromSupabase();
+      if (view !== dayView) return;
       // Тригер у БД уже оновив streak — перечитуємо, щоб картка не
       // застаріла, і щоб milestone-тост (3/7/14/30 днів) спрацював одразу.
       const { loadStreak } = await import('./streak.js');
@@ -1332,11 +1294,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Експорт для sidebar-days.js
   window.mealsAPI = {
     loadMealsForDate: (dateString) => {
-      currentSelectedDate = dateString;
-      loadMealsFromSupabase(dateString);
+      if (dateString !== currentSelectedDate) {
+        currentSelectedDate = dateString;
+        resetDayView();
+      }
+      if (currentUser !== undefined) loadDay();
     },
   };
 
-  // Початкове завантаження
-  loadMealsFromSupabase(currentSelectedDate);
+  const user = await initAuth((_event, user) => setMealsUser(user));
+  setMealsUser(user);
 });

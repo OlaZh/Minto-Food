@@ -5,7 +5,7 @@
 import { supabase } from './supabaseClient.js';
 import { iconVeg } from './icons.js';
 import { t, formatText } from './i18n-apply.js';
-import { saveProfileFields } from './profile-flags.js';
+import { isDisplayNameAvailable, saveProfileFields } from './profile-flags.js';
 
 const MIN = 2;
 const MAX = 25;
@@ -106,20 +106,11 @@ async function _generateNickname(user) {
 
 async function _firstFree(base) {
   // Спробуємо base, потім base2, base3 … base99
-  const { count: c0 } = await supabase
-    .from('profiles')
-    .select('id', { count: 'exact', head: true })
-    .ilike('display_name', base);
-
-  if (!c0) return base;
+  if (await isDisplayNameAvailable(base) !== false) return base;
 
   for (let i = 2; i <= 99; i++) {
     const candidate = `${base}${i}`;
-    const { count } = await supabase
-      .from('profiles')
-      .select('id', { count: 'exact', head: true })
-      .ilike('display_name', candidate);
-    if (!count) return candidate;
+    if (await isDisplayNameAvailable(candidate) !== false) return candidate;
   }
 
   return `${base}_${Math.floor(Math.random() * 9000 + 1000)}`;
@@ -353,17 +344,13 @@ async function _checkUnique(val, silent = false) {
   const btn   = document.getElementById('onbSaveBtn');
   if (!input) return;
 
-  const { count } = await supabase
-    .from('profiles')
-    .select('id', { count: 'exact', head: true })
-    .ilike('display_name', val)
-    .neq('id', _userId ?? '');
+  const available = await isDisplayNameAvailable(val);
 
   if (input.value.trim() !== val) return;
 
-  if (count > 0) {
+  if (available !== true) {
     if (!silent) {
-      _hint(hint, t('nickTaken'), 'error');
+      _hint(hint, t(available === false ? 'nickTaken' : 'saveErrorShort'), 'error');
       input.classList.add('onb-input--error');
     }
     _isValid = false;

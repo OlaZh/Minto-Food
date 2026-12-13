@@ -49,9 +49,13 @@ const db = new PGlite();
 const owner = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const admin = '33333333-3333-4333-8333-333333333333';
-const sql = await readFile(new URL('../supabase/migrations/20260929_1100_recipe_classification.sql', import.meta.url), 'utf8');
-const rollback = await readFile(new URL('../supabase/migrations/20260929_1100_recipe_classification_rollback.sql', import.meta.url), 'utf8');
-const baseline = await readFile(new URL('../supabase/migrations/20260724_1000_image_moderation.sql', import.meta.url), 'utf8');
+// Some cases deliberately submit CRLF or alter exact lines. Build those inputs
+// from LF so Git's Windows checkout settings do not change the test cases.
+const readSql = async name => (await readFile(new URL(`../supabase/${name}.sql`, import.meta.url), 'utf8'))
+  .replaceAll('\r\n', '\n');
+const sql = await readSql('migrations/20260929_1100_recipe_classification');
+const rollback = await readSql('migrations/20260929_1100_recipe_classification_rollback');
+const baseline = await readSql('migrations/20260724_1000_image_moderation');
 const oldRpc = baseline.slice(baseline.indexOf('CREATE OR REPLACE FUNCTION stage_recipe_update(')).split('\n$$;')[0] + '\n$$;';
 const snapshot = () => db.query('SELECT id,category,type,cooking_method FROM recipes ORDER BY id').then(r => r.rows);
 const rpc = (id, user, direct, pending = {}) => db.query('SELECT public.stage_recipe_update($1,$2,$3::jsonb,$4::jsonb)', [id, user, JSON.stringify(direct), JSON.stringify(pending)]);
@@ -101,7 +105,7 @@ try {
   });
   await check('postflight identifies only unresolved legacy classifications', async () => {
     await db.exec('RESET ROLE;');
-    const postflight = await readFile(new URL('../supabase/checks/recipe_classification_postflight.sql', import.meta.url), 'utf8');
+    const postflight = await readSql('checks/recipe_classification_postflight');
     const [structure, unresolved] = await db.exec(postflight);
     assert.ok(Object.values(structure.rows[0]).every(value => value === true));
     assert.deepEqual(unresolved.rows.map(row => row.id), [4, 5, 6]);
@@ -136,7 +140,6 @@ try {
   });
 
   await db.exec(sql.replaceAll('\n', '\r\n'));
-  const readSql = path => readFile(new URL(`../supabase/${path}.sql`, import.meta.url), 'utf8');
   const columns = await readSql('migrations/20261129_1400_recipe_classification_columns');
   const backfill = await readSql('migrations/20261129_1405_recipe_classification_backfill');
   const revertBackfill = await readSql('migrations/20261129_1405_recipe_classification_backfill_rollback');

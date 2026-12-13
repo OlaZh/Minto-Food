@@ -23,6 +23,7 @@ import {
 } from './storage.js';
 import { initCustomSelect, setSelectValue, initSelectsGlobalListener, showConfirmModal } from './ui-components.js';
 import { calcDailyNorm } from './health-core.js';
+import { isDisplayNameAvailable, saveProfileFields } from './profile-flags.js';
 
 // =====================================
 // DOM ELEMENTS
@@ -2229,7 +2230,7 @@ function _initNicknameEditor(user) {
 
     _setNbHint(hint, t('nickChecking'), '#3f7558');
     clearTimeout(_nbDebounce);
-    _nbDebounce = setTimeout(() => _checkNbUnique(val, user.id), 450);
+    _nbDebounce = setTimeout(() => _checkNbUnique(val), 450);
   });
 
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !saveBtn.disabled) saveBtn.click(); });
@@ -2240,7 +2241,6 @@ function _initNicknameEditor(user) {
 
     setButtonLoading(saveBtn, true, t('nickSaving'));
 
-    const { saveProfileFields } = await import('./profile-flags.js');
     const ok = await saveProfileFields(user.id, { display_name: val });
 
     setButtonLoading(saveBtn, false);
@@ -2257,22 +2257,18 @@ function _initNicknameEditor(user) {
   });
 }
 
-async function _checkNbUnique(val, userId) {
+async function _checkNbUnique(val) {
   const input   = document.getElementById('nicknameInput');
   const hint    = document.getElementById('nicknameHint');
   const saveBtn = document.getElementById('nicknameSaveBtn');
   if (!input) return;
 
-  const { count } = await supabase
-    .from('profiles')
-    .select('id', { count: 'exact', head: true })
-    .ilike('display_name', val)
-    .neq('id', userId);
+  const available = await isDisplayNameAvailable(val);
 
   if (input.value.trim() !== val) return; // stale check
 
-  if (count > 0) {
-    _setNbHint(hint, t('nickTaken'), '#e74c3c');
+  if (available !== true) {
+    _setNbHint(hint, t(available === false ? 'nickTaken' : 'saveErrorShort'), '#e74c3c');
     input.style.borderColor = '#e74c3c';
     _nbValid = false;
     if (saveBtn) saveBtn.disabled = true;

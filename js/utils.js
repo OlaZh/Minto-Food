@@ -207,15 +207,18 @@ export function getLocalDateString(date = new Date()) {
 // =============================================================
 
 /**
- * Екранування HTML для запобігання XSS
+ * Екранування тексту для HTML і значень HTML-атрибутів у лапках.
  * @param {string} str - Строка для екранування
  * @returns {string} - Екранована строка
  */
 export function escapeHTML(str) {
   if (!str) return '';
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 /**

@@ -35,7 +35,8 @@ function getRecipeName(recipe) {
 }
 
 function getBookIcon(key) {
-  return BOOK_ICONS[key] ?? `<span style="font-size:2em;line-height:1">${key}</span>`;
+  if (Object.hasOwn(BOOK_ICONS, key)) return BOOK_ICONS[key];
+  return `<span style="font-size:2em;line-height:1">${escapeHTML(key)}</span>`;
 }
 
 const LIGHT_COVERS = 16;
@@ -324,7 +325,7 @@ function createBookElement(book) {
   article.dataset.bookIcon = book.icon || 'book';
 
   const coverHTML = book.cover_image
-    ? `<img class="cookbook-book__cover-img" src="${getCoverSrc(book.cover_image)}" alt="" loading="lazy">`
+    ? `<img class="cookbook-book__cover-img" src="${escapeHTML(getCoverSrc(book.cover_image))}" alt="" loading="lazy">`
     : `<div class="cookbook-book__cover-icon">${getBookIcon(book.icon || 'book')}</div>`;
 
   article.innerHTML = `
@@ -713,7 +714,7 @@ function renderBookRecipes(recipes) {
 
       const imageSrc = safeImageUrl(recipe.entry_type === 'saved' ? recipe.privateCover : recipe.image);
       const imageHtml = imageSrc
-        ? `<img ${recipe.entry_type === 'saved' ? 'data-private-cover' : ''} src="${imageSrc}" alt="${escapeHTML(recipeName)}" loading="lazy">`
+        ? `<img ${recipe.entry_type === 'saved' ? 'data-private-cover' : ''} src="${escapeHTML(imageSrc)}" alt="${escapeHTML(recipeName)}" loading="lazy">`
         : `<div class="cookbook-recipe-card__placeholder">${iconPlate}</div>`;
 
       const stickyNote = recipe.notes?.trim()
@@ -820,7 +821,7 @@ async function loadRecentRecipes(books) {
         const recipeName = getRecipeName(r);
         const imageSrc = safeImageUrl(r.entry_type === 'saved' ? r.privateCover : r.image);
         const imgHtml = imageSrc
-          ? `<img ${r.entry_type === 'saved' ? 'data-private-cover' : ''} src="${imageSrc}" alt="${escapeHTML(recipeName)}" loading="lazy">`
+          ? `<img ${r.entry_type === 'saved' ? 'data-private-cover' : ''} src="${escapeHTML(imageSrc)}" alt="${escapeHTML(recipeName)}" loading="lazy">`
           : `<div class="cookbook-recent-item__placeholder">${iconPlate}</div>`;
         return `
         <a class="cookbook-recent-item" href="recipes.html?recipe=${r.id}&from=cookbook&book=${encodeURIComponent(item.cookbook_id)}">

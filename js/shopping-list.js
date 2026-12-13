@@ -26,6 +26,10 @@ let activeItems = [];      // позиції mainList
 let panelOpenId = null;    // який список розкрито в панелі
 let editingItemId      = null;
 let editingPanelCtx    = null; // { listId, container } або null
+let shoppingSession = 0;
+let activeItemsRequest = 0;
+
+const isShoppingSession = session => currentUser !== null && session === shoppingSession;
 
 /* ============================================================
    DOM
@@ -46,13 +50,9 @@ const importBannerEl = document.getElementById('shop-import-banner');
    ============================================================ */
 
 document.addEventListener('DOMContentLoaded', async () => {
-  currentUser = await initAuth();
-  if (currentUser) {
-    await initLists();
-    subscribeToMainList(); // polling вмикається сам як fallback, якщо realtime відвалиться
-    checkWeekMenuImport();
-  }
   bindEvents();
+  const user = await initAuth((_event, user) => setShoppingUser(user));
+  setShoppingUser(user);
 
   // Закриваємо dropdown при кліку поза ним
   document.addEventListener('click', e => {
@@ -64,45 +64,71 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 });
 
-async function initLists() {
-  await loadAllLists();
-  await ensureList('permanent', 'Постійний список');
-  mainListId = await ensureMainList();
+function setShoppingUser(user) {
+  if (currentUser?.id === user?.id) return;
+  currentUser = user ?? null;
+  const session = ++shoppingSession;
+  stopShoppingSync();
+  mainListId = null;
+  allLists = [];
+  activeItems = [];
+  panelOpenId = null;
+  closeEditModal();
+  for (const field of [editName, editQty, editUnit, editNote]) field.value = '';
+  document.getElementById('shop-add-form')?.reset();
+  for (const id of ['newlist-name-input', 'new-wishlist-input']) {
+    const field = document.getElementById(id);
+    if (field) field.value = '';
+  }
+  importBannerEl.hidden = true;
+  renderLists();
+  renderWishlistPanel();
+  renderActiveList();
+  renderProgress();
+
+  if (currentUser) {
+    window.setTimeout(() => {
+      void initLists(session).catch(error => console.error('[shopping] Не вдалося завантажити списки:', error));
+    }, 0);
+  }
+}
+
+async function initLists(session) {
+  if (!isShoppingSession(session) || !(await loadAllLists(session))) return;
+  await ensureList('permanent', 'Постійний список', session);
+  const listId = await ensureList('shopping', 'Список покупок', session);
+  if (!isShoppingSession(session)) return;
+  mainListId = listId;
   renderLists();
   renderWishlistPanel();
   await loadActiveItems();
+  if (!isShoppingSession(session)) return;
+  subscribeToMainList(session);
+  checkWeekMenuImport();
 }
 
-async function loadAllLists() {
+async function loadAllLists(session) {
   const { data, error } = await supabase
     .from('shopping_lists')
     .select('*')
     .eq('user_id', currentUser.id)
     .order('created_at', { ascending: true });
-  if (error) { console.error(error); return; }
+  if (!isShoppingSession(session)) return false;
+  if (error) { console.error(error); return false; }
   allLists = data || [];
+  return true;
 }
 
-async function ensureList(type, name) {
+async function ensureList(type, name, session) {
+  if (!isShoppingSession(session)) return null;
   const existing = allLists.find(l => l.type === type);
   if (existing) return existing.id;
   const { data, error } = await supabase
     .from('shopping_lists')
     .insert([{ user_id: currentUser.id, name, type }])
     .select().single();
+  if (!isShoppingSession(session)) return null;
   if (error) { console.error('ensureList:', error); return null; }
-  allLists.push(data);
-  return data.id;
-}
-
-async function ensureMainList() {
-  const existing = allLists.find(l => l.type === 'shopping');
-  if (existing) return existing.id;
-  const { data, error } = await supabase
-    .from('shopping_lists')
-    .insert([{ user_id: currentUser.id, name: 'Список покупок', type: 'shopping' }])
-    .select().single();
-  if (error) { console.error('ensureMainList:', error); return null; }
   allLists.push(data);
   return data.id;
 }
@@ -113,12 +139,15 @@ async function ensureMainList() {
 
 async function loadActiveItems() {
   if (!mainListId) return;
+  const session = shoppingSession;
+  const request = ++activeItemsRequest;
   const { data, error } = await supabase
     .from('shopping_items')
     .select('*')
     .eq('list_id', mainListId)
     .eq('user_id', currentUser.id)
     .order('created_at', { ascending: true });
+  if (!isShoppingSession(session) || request !== activeItemsRequest) return;
   if (error) { console.error(error); return; }
   activeItems = data || [];
   renderActiveList();
@@ -287,6 +316,8 @@ async function togglePanelList(listId, li) {
 }
 
 async function loadPanelListItems(listId, container) {
+  if (!currentUser) return;
+  const session = shoppingSession;
   container.innerHTML =
     `<li class="shop-list-item__sub-empty">${t('loading')}</li>`;
 
@@ -296,6 +327,7 @@ async function loadPanelListItems(listId, container) {
     .eq('list_id', listId)
     .eq('user_id', currentUser.id)
     .order('created_at', { ascending: true });
+  if (!isShoppingSession(session) || !container.isConnected) return;
 
   container.innerHTML = '';
 
@@ -406,6 +438,9 @@ function buildPanelAddForm(listId, container, isWishlist = false) {
 
 async function addPanelItem(name, qty, unit, listId, container, formLi, note = null) {
   if (!currentUser) return;
+  const session = shoppingSession;
+  const category = await lookupCategory(name);
+  if (!isShoppingSession(session)) return;
 
   const { data, error } = await supabase
     .from('shopping_items')
@@ -414,9 +449,10 @@ async function addPanelItem(name, qty, unit, listId, container, formLi, note = n
       user_id: currentUser.id,
       name, amount: qty || null, unit: unit || null,
       note: note || null,
-      category: await lookupCategory(name), is_checked: false,
+      category, is_checked: false,
     }])
     .select().single();
+  if (!isShoppingSession(session) || !container.isConnected) return;
 
   if (error) { showToast(t('shopErr'), 'error'); return; }
 
@@ -427,9 +463,12 @@ async function addPanelItem(name, qty, unit, listId, container, formLi, note = n
 }
 
 async function deletePanelItem(id, liEl, container) {
+  if (!currentUser) return;
+  const session = shoppingSession;
   const { error } = await supabase
     .from('shopping_items').delete()
     .eq('id', id).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session) || !container.isConnected) return;
 
   if (error) { showToast(t('shopErr'), 'error'); return; }
   liEl.remove();
@@ -446,10 +485,12 @@ async function deletePanelItem(id, liEl, container) {
 
 async function copyToActiveList(item) {
   if (!mainListId) return;
+  const session = shoppingSession;
 
   // Назву шаблонної позиції зберігаємо як є; БД-резолв — лише для категорії.
   const finalName = item.name;
   const category = item.category || await lookupCategory(item.name);
+  if (!isShoppingSession(session)) return;
 
   const existing = activeItems.find(i =>
     i.name.toLowerCase() === finalName.toLowerCase() &&
@@ -459,6 +500,7 @@ async function copyToActiveList(item) {
   if (existing) {
     const newAmt = (parseFloat(existing.amount) || 0) + (parseFloat(item.amount) || 0);
     await updateItemAmount(existing.id, newAmt || null);
+    if (!isShoppingSession(session)) return;
     showToast(`"${finalName}" ${t('shopUpdatedSuffix')}`);
     return;
   }
@@ -472,10 +514,12 @@ async function copyToActiveList(item) {
       is_checked: false,
     }])
     .select().single();
+  if (!isShoppingSession(session)) return;
 
   if (error) { showToast(t('shopErr'), 'error'); return; }
 
-  activeItems.push(data);
+  ++activeItemsRequest;
+  if (!activeItems.some(item => item.id === data.id)) activeItems.push(data);
   renderActiveList();
   renderProgress();
   showToast(`"${finalName}" ${t('shopAddedSuffix')}`);
@@ -607,7 +651,9 @@ async function addItem(name, amount, unit) {
   // Назву НЕ змінюємо — зберігаємо рівно те, що ввів користувач.
   // БД-резолв використовуємо ЛИШЕ щоб визначити категорію (секцію списку).
   const finalName = name;
+  const session = shoppingSession;
   const { canonicalName, category } = await resolveProduct(name);
+  if (!isShoppingSession(session)) return;
 
   // Продукт невідомий БД → тихо у чергу нерозпізнаних (адмін додасть у БД).
   if (!canonicalName) logUnmatched(name);
@@ -633,18 +679,24 @@ async function addItem(name, amount, unit) {
       category, is_checked: false,
     }])
     .select().single();
+  if (!isShoppingSession(session)) return;
 
   if (error) { showToast(t('shopErrAdd'), 'error'); return; }
-  activeItems.push(data);
+  ++activeItemsRequest;
+  if (!activeItems.some(item => item.id === data.id)) activeItems.push(data);
   renderActiveList();
   renderProgress();
 }
 
 async function updateItemAmount(id, newAmount) {
+  if (!currentUser) return;
+  const session = shoppingSession;
   const { error } = await supabase
     .from('shopping_items').update({ amount: newAmount })
     .eq('id', id).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
+  ++activeItemsRequest;
   const item = activeItems.find(i => i.id === id);
   if (item) item.amount = newAmount;
   renderActiveList();
@@ -652,10 +704,14 @@ async function updateItemAmount(id, newAmount) {
 }
 
 async function toggleItem(id, isChecked) {
+  if (!currentUser) return;
+  const session = shoppingSession;
   const { error } = await supabase
     .from('shopping_items').update({ is_checked: isChecked })
     .eq('id', id).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
+  ++activeItemsRequest;
   const item = activeItems.find(i => i.id === id);
   if (item) item.is_checked = isChecked;
   const li = activeListEl.querySelector(`[data-id="${id}"]`);
@@ -664,10 +720,14 @@ async function toggleItem(id, isChecked) {
 }
 
 async function deleteItem(id) {
+  if (!currentUser) return;
+  const session = shoppingSession;
   const { error } = await supabase
     .from('shopping_items').delete()
     .eq('id', id).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
+  ++activeItemsRequest;
   activeItems = activeItems.filter(i => i.id !== id);
   renderActiveList();
   renderProgress();
@@ -676,10 +736,14 @@ async function deleteItem(id) {
 async function clearCheckedItems() {
   const ids = activeItems.filter(i => i.is_checked).map(i => i.id);
   if (!ids.length) { showToast(t('shopNoChecked'), 'info'); return; }
+  const session = shoppingSession;
   const { error } = await supabase
     .from('shopping_items').delete().in('id', ids).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
-  activeItems = activeItems.filter(i => !i.is_checked);
+  ++activeItemsRequest;
+  const removedIds = new Set(ids);
+  activeItems = activeItems.filter(i => !removedIds.has(i.id));
   renderActiveList();
   renderProgress();
   showToast(`${t('shopRemovedPrefix')} ${ids.length} ${t('shopRemovedSuffix')}`);
@@ -691,10 +755,12 @@ async function clearCheckedItems() {
 
 async function createList(name, type) {
   if (!currentUser || !name.trim()) { showToast(t('shopEnterName'), 'error'); return; }
+  const session = shoppingSession;
   const { data, error } = await supabase
     .from('shopping_lists')
     .insert([{ user_id: currentUser.id, name: name.trim(), type }])
     .select().single();
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErrCreate'), 'error'); return; }
   allLists.push(data);
   if (type === 'wishlist') renderWishlistPanel();
@@ -703,9 +769,12 @@ async function createList(name, type) {
 }
 
 async function pinListById(id, isPinned) {
+  if (!currentUser) return;
+  const session = shoppingSession;
   const { error } = await supabase
     .from('shopping_lists').update({ is_pinned: isPinned })
     .eq('id', id).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
   const l = allLists.find(l => l.id === id);
   if (l) l.is_pinned = isPinned;
@@ -722,10 +791,12 @@ async function renameListById(id) {
   if (next == null) return;            // скасовано
   const name = next.trim();
   if (!name || name === list.name) return;
+  const session = shoppingSession;
 
   const { error } = await supabase
     .from('shopping_lists').update({ name })
     .eq('id', id).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
 
   list.name = name;
@@ -734,14 +805,17 @@ async function renameListById(id) {
 }
 
 async function clearListById(id) {
+  const session = shoppingSession;
   showConfirmModal({
     title: t('shopClearTitle'),
     message: t('shopClearMsg'),
     confirmText: t('shopClearYes'),
     onConfirm: async () => {
+      if (!isShoppingSession(session)) return;
       const { error } = await supabase
         .from('shopping_items').delete()
         .eq('list_id', id).eq('user_id', currentUser.id);
+      if (!isShoppingSession(session)) return;
       if (error) { showToast(t('shopErr'), 'error'); return; }
       if (panelOpenId === id) {
         const li = document.querySelector(`.shop-list-item[data-id="${id}"]`);
@@ -754,14 +828,17 @@ async function clearListById(id) {
 }
 
 async function deleteListById(id) {
+  const session = shoppingSession;
   showConfirmModal({
     title: t('shopDeleteTitle'),
     message: t('shopDeleteMsg'),
     confirmText: t('shopDeleteYes'),
     onConfirm: async () => {
+      if (!isShoppingSession(session)) return;
       const { error } = await supabase
         .from('shopping_lists').delete()
         .eq('id', id).eq('user_id', currentUser.id);
+      if (!isShoppingSession(session)) return;
       if (error) { showToast(t('shopErr'), 'error'); return; }
       allLists = allLists.filter(l => l.id !== id);
       if (panelOpenId === id) panelOpenId = null;
@@ -822,7 +899,10 @@ function closeEditModal() {
 }
 
 async function saveEdit() {
-  if (!editingItemId) return;
+  if (!editingItemId || !currentUser) return;
+  const session = shoppingSession;
+  const itemId = editingItemId;
+  const panelCtx = editingPanelCtx;
   const name   = editName.value.trim();
   const amount = parseFloat(editQty.value) || null;
   const unit   = editUnit.value.trim() || null;
@@ -832,19 +912,21 @@ async function saveEdit() {
 
   const { error } = await supabase
     .from('shopping_items').update({ name, amount, unit, note })
-    .eq('id', editingItemId).eq('user_id', currentUser.id);
+    .eq('id', itemId).eq('user_id', currentUser.id);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErr'), 'error'); return; }
 
-  if (editingPanelCtx) {
-    const { listId, container } = editingPanelCtx;
+  if (panelCtx) {
+    const { listId, container } = panelCtx;
     await loadPanelListItems(listId, container);
   } else {
-    const item = activeItems.find(i => i.id === editingItemId);
+    ++activeItemsRequest;
+    const item = activeItems.find(i => i.id === itemId);
     if (item) { item.name = name; item.amount = amount; item.unit = unit; item.note = note; }
     renderActiveList();
   }
 
-  closeEditModal();
+  if (isShoppingSession(session) && editingItemId === itemId && editingPanelCtx === panelCtx) closeEditModal();
 }
 
 /* ============================================================
@@ -858,6 +940,7 @@ function checkWeekMenuImport() {
 
 async function importFromWeekMenu() {
   if (!mainListId) return;
+  const session = shoppingSession;
   const items = getWeekShoppingList();
   if (!items?.length) return;
 
@@ -868,6 +951,7 @@ async function importFromWeekMenu() {
   }));
 
   const { error } = await supabase.from('shopping_items').insert(rows);
+  if (!isShoppingSession(session)) return;
   if (error) { showToast(t('shopErrImport'), 'error'); return; }
   clearWeekShoppingList();
   importBannerEl.hidden = true;
@@ -887,7 +971,7 @@ let realtimeWatchdog = null;
 // Скільки терпимо тишу від realtime, перш ніж підстрахуватись polling-ом.
 const REALTIME_SILENCE_MS = 20000;
 
-function subscribeToMainList() {
+function subscribeToMainList(session) {
   if (!mainListId) return;
 
   lastRealtimeActivity = Date.now();
@@ -899,12 +983,15 @@ function subscribeToMainList() {
       table: 'shopping_items',
       filter: `list_id=eq.${mainListId}`,
     }, payload => {
+      if (!isShoppingSession(session)) return;
       lastRealtimeActivity = Date.now();
+      ++activeItemsRequest;
       // Realtime живий → fallback-polling більше не потрібен.
       stopPolling();
-      handleRealtimeEvent(payload);
+      handleRealtimeEvent(payload, session);
     })
     .subscribe(status => {
+      if (!isShoppingSession(session)) return;
       // Канал не зміг/перестав отримувати події → вмикаємо polling.
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         startPolling();
@@ -928,6 +1015,16 @@ function subscribeToMainList() {
   }, REALTIME_SILENCE_MS);
 }
 
+function stopShoppingSync() {
+  stopPolling();
+  clearInterval(realtimeWatchdog);
+  realtimeWatchdog = null;
+  if (realtimeChannel) {
+    void supabase.removeChannel(realtimeChannel).catch(error => console.warn('[shopping] Realtime:', error));
+    realtimeChannel = null;
+  }
+}
+
 function startPolling() {
   if (pollTimer) return; // ідемпотентно: не плодимо інтервали
   pollTimer = setInterval(syncActiveItems, 5000);
@@ -942,28 +1039,21 @@ function stopPolling() {
 
 async function syncActiveItems() {
   if (!mainListId || !currentUser) return;
+  const session = shoppingSession;
+  const request = ++activeItemsRequest;
   const { data } = await supabase
     .from('shopping_items').select('*')
     .eq('list_id', mainListId).eq('user_id', currentUser.id)
     .order('created_at', { ascending: true });
-  if (!data) return;
+  if (!data || !isShoppingSession(session) || request !== activeItemsRequest) return;
 
-  let changed = false;
-  data.forEach(newItem => {
-    const existing = activeItems.find(i => i.id === newItem.id);
-    if (!existing) {
-      activeItems.push(newItem);
-      changed = true;
-    } else if (existing.is_checked !== newItem.is_checked) {
-      existing.is_checked = newItem.is_checked;
-      changed = true;
-    }
+  const changed = data.length !== activeItems.length || data.some((item, index) => {
+    const previous = activeItems[index];
+    return previous.id !== item.id || previous.is_checked !== item.is_checked || itemDetailsChanged(previous, item);
   });
-  const before = activeItems.length;
-  activeItems = activeItems.filter(i => data.some(d => d.id === i.id));
-  if (activeItems.length !== before) changed = true;
 
   if (changed) {
+    activeItems = data;
     renderActiveList();
     renderProgress();
     // Знайшли розбіжність поза polling-ом → realtime пропускає події.
@@ -972,29 +1062,39 @@ async function syncActiveItems() {
   }
 }
 
-function handleRealtimeEvent(payload) {
+function itemDetailsChanged(previous, next) {
+  return ['name', 'amount', 'unit', 'category', 'note'].some(key => previous[key] !== next[key]);
+}
+
+function handleRealtimeEvent(payload, session) {
   if (payload.eventType === 'INSERT') {
     if (!activeItems.some(i => i.id === payload.new.id)) {
       activeItems.push(payload.new);
       renderActiveList();
       renderProgress();
       requestAnimationFrame(() => {
+        if (!isShoppingSession(session)) return;
         activeListEl.querySelector(`[data-id="${payload.new.id}"]`)
           ?.classList.add('shop-item--new');
       });
     }
   } else if (payload.eventType === 'UPDATE') {
     const item = activeItems.find(i => i.id === payload.new.id);
-    if (item && item.is_checked !== payload.new.is_checked) {
-      item.is_checked = payload.new.is_checked;
+    if (!item) return;
+    const detailsChanged = itemDetailsChanged(item, payload.new);
+    const checkedChanged = item.is_checked !== payload.new.is_checked;
+    Object.assign(item, payload.new);
+    if (detailsChanged) {
+      renderActiveList();
+    } else if (checkedChanged) {
       const li = activeListEl.querySelector(`[data-id="${item.id}"]`);
       if (li) {
         li.classList.toggle('shop-item--checked', item.is_checked);
         const cb = li.querySelector('.shop-item__checkbox');
         if (cb) cb.checked = item.is_checked;
       }
-      renderProgress();
     }
+    if (checkedChanged) renderProgress();
   } else if (payload.eventType === 'DELETE') {
     const before = activeItems.length;
     activeItems = activeItems.filter(i => i.id !== payload.old.id);
@@ -1026,14 +1126,16 @@ function printList() {
   Object.entries(groups)
     .sort(([a], [b]) => categoryOrderIndex(a) - categoryOrderIndex(b))
     .forEach(([cat, items]) => {
-    html += `<h2>${localizeCategory(cat)}</h2><ul>`;
+    html += `<h2>${escapeHTML(localizeCategory(cat))}</h2><ul>`;
     items.forEach(i => {
-      html += `<li>${i.name}${i.amount ? ' — ' + i.amount + (i.unit ? ' ' + i.unit : '') : ''}</li>`;
+      const amount = i.amount ? ` — ${i.amount}${i.unit ? ` ${i.unit}` : ''}` : '';
+      html += `<li>${escapeHTML(i.name)}${escapeHTML(amount)}</li>`;
     });
     html += '</ul>';
   });
   html += '</body></html>';
   const win = window.open('', '_blank');
+  if (!win) return;
   win.document.write(html);
   win.document.close();
   win.print();
@@ -1064,7 +1166,9 @@ function bindEvents() {
     const qty  = parseFloat(document.getElementById('shop-add-qty').value) || null;
     const unit = document.getElementById('shop-add-unit').value.trim() || null;
     if (!name) return;
+    const session = shoppingSession;
     await addItem(name, qty, unit);
+    if (session !== shoppingSession) return;
     document.getElementById('shop-add-input').value = '';
     document.getElementById('shop-add-qty').value   = '';
     document.getElementById('shop-add-unit').value  = '';
@@ -1090,18 +1194,16 @@ function bindEvents() {
   // Новий вішліст
   const wlInput = document.getElementById('new-wishlist-input');
   const wlBtn   = document.getElementById('new-wishlist-btn');
-  if (wlBtn) wlBtn.addEventListener('click', async () => {
+  async function createWishlist() {
     const name = wlInput.value.trim();
     if (!name) return;
+    const session = shoppingSession;
     await createList(name, 'wishlist');
-    wlInput.value = '';
-  });
-  if (wlInput) wlInput.addEventListener('keydown', async e => {
-    if (e.key !== 'Enter') return;
-    const name = e.target.value.trim();
-    if (!name) return;
-    await createList(name, 'wishlist');
-    e.target.value = '';
+    if (session === shoppingSession) wlInput.value = '';
+  }
+  wlBtn?.addEventListener('click', createWishlist);
+  wlInput?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') void createWishlist();
   });
 
   // "+ Новий список"
@@ -1109,7 +1211,9 @@ function bindEvents() {
     const name = document.getElementById('newlist-name-input').value.trim();
     const type = document.querySelector('input[name="list-type"]:checked')?.value || 'shopping';
     if (!name) { showToast(t('shopEnterName'), 'error'); return; }
+    const session = shoppingSession;
     await createList(name, type);
+    if (session !== shoppingSession) return;
     document.getElementById('newlist-name-input').value = '';
     const body = document.getElementById('panel-new-list-body');
     const tog  = document.querySelector('[data-panel="new-list"]');

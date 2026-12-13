@@ -2,7 +2,7 @@
 import { i18n } from './i18n.js';
 import { initRecipeModal, openRecipeModal } from './recipe-modal.js';
 import { initAuth } from './auth.js';
-import { showToast, getLocalDateString, pluralUA, convertToBaseUnit } from './utils.js';
+import { showToast, escapeHTML, getLocalDateString, pluralUA, convertToBaseUnit } from './utils.js';
 import { showLoading, showEmpty, showConfirmModal } from './ui-components.js';
 import { getLang, setLang, saveWeekShoppingList, setItem, getItem } from './storage.js';
 import { getRecipeDisplayName } from './recipe-utils.js';
@@ -73,13 +73,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
   const MEAL_TYPES = ['breakfast', 'snack1', 'lunch', 'snack2', 'dinner'];
 
-  let weekMealsState = {};
-  DAYS.forEach((day) => {
-    weekMealsState[day] = {};
-    MEAL_TYPES.forEach((meal) => {
-      weekMealsState[day][meal] = [];
-    });
-  });
+  function emptyWeek() {
+    return Object.fromEntries(DAYS.map((day) => [
+      day, Object.fromEntries(MEAL_TYPES.map((meal) => [meal, []])),
+    ]));
+  }
+
+  let weekMealsState = emptyWeek();
+  let currentUser;
+  let weekView = 0;
+  let weekRequest = 0;
 
   // Поточний тиждень — дата понеділка
   let currentWeekStart = getMonday(new Date());
@@ -133,50 +136,58 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (prevWeekBtn) {
-    prevWeekBtn.addEventListener('click', () => {
-      currentWeekStart = addDays(currentWeekStart, -7);
-      loadWeekFromSupabase();
-    });
+    prevWeekBtn.addEventListener('click', () => showAdjacentWeek(-7));
   }
 
   if (nextWeekBtn) {
-    nextWeekBtn.addEventListener('click', () => {
-      currentWeekStart = addDays(currentWeekStart, 7);
-      loadWeekFromSupabase();
-    });
+    nextWeekBtn.addEventListener('click', () => showAdjacentWeek(7));
   }
 
   // ================== ЗАВАНТАЖЕННЯ З SUPABASE ==================
 
+  function forUser(query, user = currentUser) {
+    return user ? query.eq('user_id', user.id) : query.is('user_id', null);
+  }
+
+  function resetWeekView() {
+    ++weekView;
+    weekMealsState = emptyWeek();
+    closeAddModal();
+    updateWeekLabel();
+    renderAllCells();
+  }
+
+  function showAdjacentWeek(days) {
+    currentWeekStart = addDays(currentWeekStart, days);
+    resetWeekView();
+    if (currentUser !== undefined) void loadWeekFromSupabase();
+  }
+
+  function setWeekUser(user) {
+    if (currentUser !== undefined && currentUser?.id === user?.id) return;
+    currentUser = user ?? null;
+    resetWeekView();
+    const view = weekView;
+    window.setTimeout(() => {
+      if (view === weekView) void loadWeekFromSupabase();
+    }, 0);
+  }
+
   async function loadWeekFromSupabase() {
+    const view = weekView;
+    const request = ++weekRequest;
     const weekStartStr = getLocalDateString(currentWeekStart);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    let query = supabase.from('week_meals').select('*').eq('week_start', weekStartStr);
-
-    if (user) {
-      query = query.eq('user_id', user.id);
-    } else {
-      query = query.is('user_id', null);
-    }
-
-    const { data, error } = await query;
+    const { data, error } = await forUser(
+      supabase.from('week_meals').select('*').eq('week_start', weekStartStr),
+    );
+    if (view !== weekView || request !== weekRequest) return;
 
     if (error) {
       console.error(t('weekLoadError'), error);
       return;
     }
 
-    // Очищаємо стан
-    DAYS.forEach((day) => {
-      weekMealsState[day] = {};
-      MEAL_TYPES.forEach((meal) => {
-        weekMealsState[day][meal] = [];
-      });
-    });
+    weekMealsState = emptyWeek();
 
     if (data) {
       data.forEach((item) => {
@@ -232,7 +243,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       li.dataset.meal = mealType;
 
       // Прибираємо слово "Рецепт" з початку назви
-      const cleanItemName = cleanName(item.name);
+      const cleanItemName = escapeHTML(cleanName(item.name));
 
       li.innerHTML = `
       <span class="meal-cell__item-name" title="${cleanItemName}">${cleanItemName}</span>
@@ -250,12 +261,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Видалення
       li.querySelector('.meal-cell__item-delete').addEventListener('click', (e) => {
         e.stopPropagation();
-        openDeleteConfirm(item.id, day, mealType);
+        openDeleteConfirm(item.id);
       });
 
       // Drag & Drop
       li.addEventListener('dragstart', (e) => {
-        e.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, day, mealType, item }));
+        e.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, day, mealType }));
         li.classList.add('dragging');
       });
 
@@ -370,21 +381,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const targetDay = cell.closest('.week-grid__row')?.dataset.day;
         const targetMeal = cell.dataset.meal;
+        if (!targetDay || !targetMeal || !DAYS.includes(dragData?.day) || !MEAL_TYPES.includes(dragData?.mealType)) return;
 
-        if (!targetDay || !targetMeal) return;
+        const item = weekMealsState[dragData.day][dragData.mealType].find((entry) => entry.id === dragData.id);
+        if (!item) return;
 
         // Якщо кидаємо в ту саму клітинку — нічого не робимо
         if (dragData.day === targetDay && dragData.mealType === targetMeal) return;
 
         // Копіюємо страву в нову клітинку
-        await addMealToCell(targetDay, targetMeal, {
-          recipe_id: dragData.item.recipe_id,
-          name: dragData.item.name,
-          kcal: dragData.item.kcal,
-          protein: dragData.item.protein,
-          fat: dragData.item.fat,
-          carbs: dragData.item.carbs,
-        });
+        await addMealToCell(targetDay, targetMeal, item);
       });
     });
   }
@@ -392,15 +398,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ================== ДОДАВАННЯ СТРАВИ ==================
 
   async function addMealToCell(day, mealType, mealData) {
-    const weekStartStr = getLocalDateString(currentWeekStart);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const view = weekView;
 
     const payload = {
-      user_id: user ? user.id : null,
-      week_start: weekStartStr,
+      user_id: currentUser?.id ?? null,
+      week_start: getLocalDateString(currentWeekStart),
       day: day,
       meal_type: mealType,
       recipe_id: mealData.recipe_id || null,
@@ -411,44 +413,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       carbs: mealData.carbs || 0,
     };
 
-    const { data, error } = await supabase.from('week_meals').insert([payload]).select().single();
+    const { error } = await supabase.from('week_meals').insert([payload]);
 
     if (error) {
       console.error(t('mealAddError'), error);
       return;
     }
 
-    weekMealsState[day][mealType].push({
-      id: data.id,
-      recipe_id: data.recipe_id,
-      name: data.name,
-      kcal: data.kcal || 0,
-      protein: data.protein || 0,
-      fat: data.fat || 0,
-      carbs: data.carbs || 0,
-    });
-
-    renderCell(day, mealType);
-    renderDaySummary(day);
-    renderMobileView();
+    if (view === weekView) await loadWeekFromSupabase();
   }
 
   // ================== ВИДАЛЕННЯ ==================
 
-  function openDeleteConfirm(id, day, mealType) {
+  function openDeleteConfirm(id) {
+    const view = weekView;
     showConfirmModal({
       title: t('deleteMealTitle'),
       confirmText: t('confirmDelete'),
       onConfirm: async () => {
-        const { error } = await supabase.from('week_meals').delete().eq('id', id);
-        if (!error) {
-          weekMealsState[day][mealType] = weekMealsState[day][mealType].filter(
-            (item) => item.id !== id,
-          );
-          renderCell(day, mealType);
-          renderDaySummary(day);
-          renderMobileView();
-        }
+        if (view !== weekView) return;
+        const { error } = await forUser(supabase.from('week_meals').delete().eq('id', id));
+        if (!error && view === weekView) await loadWeekFromSupabase();
       },
     });
   }
@@ -475,10 +460,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const createBtn = addModal.querySelector('#weekCreateRecipeBtn');
       if (createBtn) {
         createBtn.onclick = () => {
+          const view = weekView;
           const targetDay = activeDay;
           const targetMealType = activeMealType;
           closeAddModal();
           openRecipeModal((savedRecipe) => {
+            if (view !== weekView) return;
             openAddModal(targetDay, targetMealType);
             const searchEl = addModal?.querySelector('#weekUnifiedSearch');
             if (searchEl && savedRecipe) {
@@ -503,6 +490,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (addModalClose) addModalClose.addEventListener('click', closeAddModal);
 
   function resetModalState() {
+    clearTimeout(searchTimeout);
+    ++searchRequest;
     const searchInput = addModal?.querySelector('#weekUnifiedSearch');
     if (searchInput) searchInput.value = '';
 
@@ -514,10 +503,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const weekUnifiedSearch = addModal?.querySelector('#weekUnifiedSearch');
   let searchTimeout = null;
+  let searchRequest = 0;
 
   if (weekUnifiedSearch) {
     weekUnifiedSearch.addEventListener('input', () => {
       clearTimeout(searchTimeout);
+      ++searchRequest;
       searchTimeout = setTimeout(() => {
         searchAllRecipes(weekUnifiedSearch.value.trim());
       }, 300);
@@ -526,13 +517,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function searchAllRecipes(query) {
     const resultsEl = addModal?.querySelector('#weekUnifiedResults');
-    if (!resultsEl) return;
+    if (!resultsEl || !activeDay) return;
 
+    const request = ++searchRequest;
     showLoading(resultsEl);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const user = currentUser;
 
     const searchFilter = query
       ? `name_ua.ilike.%${query}%,name_en.ilike.%${query}%,name_pl.ilike.%${query}%`
@@ -549,6 +539,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             .eq('cookbooks.user_id', user.id)
         : Promise.resolve({ data: [], error: null }),
     ]);
+    if (request !== searchRequest) return;
 
     if (sharedResponse.error || savedLinksResponse.error) {
       showEmpty(resultsEl, iconAlert, t('weekLoadError'));
@@ -567,6 +558,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const { data: savedData, error: savedError } = await savedQuery;
+      if (request !== searchRequest) return;
       if (savedError) {
         showEmpty(resultsEl, iconAlert, t('weekLoadError'));
         return;
@@ -614,7 +606,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     item.className = 'week-modal__result-item';
     item.innerHTML = `
       <div class="week-modal__result-info">
-        <span class="week-modal__result-name">${name}</span>
+        <span class="week-modal__result-name">${escapeHTML(name)}</span>
         ${classification ? `<span class="week-modal__result-kcal">${classification}</span>` : ''}
         <span class="week-modal__result-kcal">${recipe.kcal || 0} ${t('kcalShort')} · ${t('proteinLetter')}${recipe.protein || 0} ${t('fatLetter')}${recipe.fat || 0} ${t('carbsLetter')}${recipe.carbs || 0}</span>
       </div>
@@ -622,6 +614,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     `;
 
     item.querySelector('.week-modal__result-add').addEventListener('click', async () => {
+      const request = searchRequest;
       await addMealToCell(activeDay, activeMealType, {
         recipe_id: recipe.id,
         name: name,
@@ -630,7 +623,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         fat: recipe.fat || 0,
         carbs: recipe.carbs || 0,
       });
-      closeAddModal();
+      if (request === searchRequest) closeAddModal();
     });
 
     return item;
@@ -676,6 +669,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function exportToShoppingList() {
+    const view = weekView;
     // Збираємо всі recipe_id з поточного тижня
     const recipeIds = [];
 
@@ -699,6 +693,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       .from('product_recipe')
       .select('amount, unit, ingredient_id, products(id, name_ua, name_en, name_pl), recipe_id')
       .in('recipe_id', recipeIds);
+    if (view !== weekView) return;
 
     if (error) {
       console.error(t('shoppingBuildError'), error);
@@ -772,20 +767,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const copiedState = typeof saved === 'string' ? JSON.parse(saved) : saved;
+      const view = weekView;
       const weekStartStr = getLocalDateString(currentWeekStart);
-
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const user = currentUser;
 
       // Видаляємо поточний тиждень
-      let deleteQuery = supabase.from('week_meals').delete().eq('week_start', weekStartStr);
-      if (user) {
-        deleteQuery = deleteQuery.eq('user_id', user.id);
-      } else {
-        deleteQuery = deleteQuery.is('user_id', null);
+      const { error: deleteError } = await forUser(
+        supabase.from('week_meals').delete().eq('week_start', weekStartStr), user,
+      );
+      if (deleteError) {
+        if (view === weekView) showToast(t('weekPasteError'), 'error');
+        return;
       }
-      await deleteQuery;
 
       // Вставляємо скопійований тиждень
       const rows = [];
@@ -812,13 +805,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         const { error } = await supabase.from('week_meals').insert(rows);
         if (error) {
           console.error(t('weekPasteError'), error);
-          showToast(t('weekPasteError'), 'error');
+          if (view === weekView) showToast(t('weekPasteError'), 'error');
           return;
         }
       }
 
-      showToast(t('weekPasted'));
-      loadWeekFromSupabase();
+      if (view === weekView) {
+        showToast(t('weekPasted'));
+        void loadWeekFromSupabase();
+      }
     });
   }
 
@@ -828,32 +823,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (clearWeekBtn) {
     clearWeekBtn.addEventListener('click', () => {
+      const view = weekView;
       showConfirmModal({
         title: t('clearWeekTitle'),
         message: t('clearWeekMessage'),
         confirmText: t('clearWeekConfirm'),
         onConfirm: async () => {
-          const weekStartStr = getLocalDateString(currentWeekStart);
-          const {
-            data: { user },
-          } = await supabase.auth.getUser();
-
-          let query = supabase.from('week_meals').delete().eq('week_start', weekStartStr);
-          if (user) {
-            query = query.eq('user_id', user.id);
-          } else {
-            query = query.is('user_id', null);
-          }
-
-          const { error } = await query;
-          if (!error) {
-            DAYS.forEach((day) => {
-              MEAL_TYPES.forEach((meal) => {
-                weekMealsState[day][meal] = [];
-              });
-            });
-            renderAllCells();
+          if (view !== weekView) return;
+          const { error } = await forUser(
+            supabase.from('week_meals').delete().eq('week_start', getLocalDateString(currentWeekStart)),
+          );
+          if (!error && view === weekView) {
             showToast(t('weekCleared'));
+            void loadWeekFromSupabase();
           }
         },
       });
@@ -862,8 +844,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // ================== МОБІЛЬНИЙ ВИГЛЯД ==================
 
+  const mobileView = document.getElementById('weekMobileView');
+  let swipeStartX = 0;
+  mobileView?.addEventListener('touchstart', (e) => {
+    swipeStartX = e.touches[0].clientX;
+  }, { passive: true });
+  mobileView?.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - swipeStartX;
+    if (Math.abs(dx) > 60) showAdjacentWeek(dx < 0 ? 7 : -7);
+  }, { passive: true });
+
   function renderMobileView() {
-    const mobileView = document.getElementById('weekMobileView');
     if (!mobileView) return;
 
     const weekDates = getWeekDates(currentWeekStart);
@@ -899,26 +890,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     mobileView.appendChild(pillsEl);
-
-    let swipeStartX = 0;
-    mobileView.addEventListener(
-      'touchstart',
-      (e) => {
-        swipeStartX = e.touches[0].clientX;
-      },
-      { passive: true },
-    );
-    mobileView.addEventListener(
-      'touchend',
-      (e) => {
-        const dx = e.changedTouches[0].clientX - swipeStartX;
-        if (Math.abs(dx) > 60) {
-          currentWeekStart = addDays(currentWeekStart, dx < 0 ? 7 : -7);
-          loadWeekFromSupabase();
-        }
-      },
-      { passive: true },
-    );
 
     // ── ТУЛБАР ───────────────────────────────────────────────────────────────
     const toolbarEl = document.createElement('div');
@@ -1048,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           const ul = document.createElement('ul');
           ul.className = 'week-mobile__acc-items';
           items.forEach((item) => {
-            const cleanNameValue = cleanName(item.name);
+            const cleanNameValue = escapeHTML(cleanName(item.name));
             const li = document.createElement('li');
             li.className = 'week-mobile__acc-item';
             li.innerHTML = `
@@ -1058,7 +1029,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             `;
             li.querySelector('.week-mobile__acc-item-del').addEventListener('click', (e) => {
               e.stopPropagation();
-              openDeleteConfirm(item.id, day, mealType);
+              openDeleteConfirm(item.id);
             });
             ul.appendChild(li);
           });
@@ -1261,8 +1232,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   // підтягуються після async-запиту (layout shift / блимання).
   updateWeekLabel();
 
-  await initAuth();
+  const user = await initAuth((_event, user) => setWeekUser(user));
   initRecipeModal();
   initDragAndDrop();
-  loadWeekFromSupabase();
+  setWeekUser(user);
 });

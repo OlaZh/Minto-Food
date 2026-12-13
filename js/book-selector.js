@@ -20,6 +20,11 @@ let onSelectCallback = null;
 let previouslySavedBookIds = [];
 const inlineBookSelections = new WeakMap();
 
+function renderBookIcon(icon) {
+  if (Object.hasOwn(BOOK_ICONS, icon)) return BOOK_ICONS[icon];
+  return icon ? escapeHTML(icon) : BOOK_ICONS.book;
+}
+
 // =============================================================
 // ІНІЦІАЛІЗАЦІЯ
 // =============================================================
@@ -329,7 +334,7 @@ function renderBooksList(showAll = false, preCheckedIds = null) {
       (book) => `
     <label class="book-selector__item ${book.is_default ? 'book-selector__item--default' : ''}">
       <input type="checkbox" value="${book.id}" ${checkedIds.includes(book.id) ? 'checked' : ''}>
-      <span class="book-selector__icon">${BOOK_ICONS[book.icon] || book.icon || BOOK_ICONS['book']}</span>
+      <span class="book-selector__icon">${renderBookIcon(book.icon)}</span>
       <span class="book-selector__name">${escapeHTML(book.name)}</span>
       ${book.is_default ? `<span class="book-selector__badge">${t('mainBook')}</span>` : ''}
     </label>
@@ -433,7 +438,7 @@ export function createInlineBookSelector(containerId, preselectedBookIds = []) {
           <label class="inline-book-selector__item">
             <input type="checkbox" name="recipe_books" value="${book.id}" 
               ${defaultSelected.includes(book.id) ? 'checked' : ''}>
-            <span class="inline-book-selector__icon">${BOOK_ICONS[book.icon] || book.icon || BOOK_ICONS['book']}</span>
+            <span class="inline-book-selector__icon">${renderBookIcon(book.icon)}</span>
             <span class="inline-book-selector__name">${escapeHTML(book.name)}</span>
           </label>
         `,
@@ -475,7 +480,7 @@ function showFullBookSelector(containerId, currentSelection) {
           <label class="inline-book-selector__item">
             <input type="checkbox" name="recipe_books" value="${book.id}"
               ${currentSelection.includes(book.id) ? 'checked' : ''}>
-            <span class="inline-book-selector__icon">${BOOK_ICONS[book.icon] || book.icon || BOOK_ICONS['book']}</span>
+            <span class="inline-book-selector__icon">${renderBookIcon(book.icon)}</span>
             <span class="inline-book-selector__name">${escapeHTML(book.name)}</span>
             ${book.is_default ? '<span class="inline-book-selector__badge">·</span>' : ''}
           </label>

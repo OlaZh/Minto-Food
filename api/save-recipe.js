@@ -326,11 +326,12 @@ export default async function handler(req, res) {
 
   // The SERVER decides whether the photo is new — never trust the client. A
   // create with a photo is new; an edit is new iff the photo differs from the
-  // stored one. This closes the "imageIsNew:false" bypass.
+  // stored one. Omitted image means keep the existing photo and its moderation
+  // state; only an explicit empty/null image removes it. Never trust imageIsNew.
   const newPhoto = (fields.image ?? '').trim();
-  const imageIsNew = editingRecipeId === null
+  const imageIsNew = Object.hasOwn(fields, 'image') && (editingRecipeId === null
     ? newPhoto.length > 0
-    : newPhoto !== ((original.image ?? '').trim());
+    : newPhoto !== ((original.image ?? '').trim()));
 
   // Check the original file size, excluding the data URI header and base64
   // padding. Enforce this even when moderation is rate-limited.

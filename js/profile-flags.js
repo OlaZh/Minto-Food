@@ -13,6 +13,15 @@
 
 import { supabase } from './supabaseClient.js';
 
+export async function isDisplayNameAvailable(name) {
+  const { data, error } = await supabase.rpc('is_display_name_available', { p_name: name });
+  if (error || typeof data !== 'boolean') {
+    console.warn('[profiles] Не вдалося перевірити нікнейм:', error);
+    return null;
+  }
+  return data;
+}
+
 export async function saveProfileFields(userId, fields) {
   const { data, error } = await supabase
     .from('profiles')

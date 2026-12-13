@@ -122,16 +122,34 @@ scenario = { score: 0.1 };
   assert('low score → flagged:false', res._json?.flagged === false, JSON.stringify(res._json));
 }
 
-// ── 3. Server decides imageIsNew: edit with SAME photo → provider NOT called ──
-scenario = { score: 0.95, original: { id: 42, user_id: 'user-1', status: 'draft', image: IMG } };
-{
+// ── 3. Partial edits keep a moderated photo unless it is explicitly removed ──
+const existingPhoto = {
+  image: IMG, is_image_flagged: true, image_nsfw_score: 0.95,
+  image_moderated_at: '2026-12-01T12:00:00.000Z',
+};
+for (const [status, image] of [
+  ['draft', IMG], ['draft', undefined], ['pending', undefined], ['draft', ''], ['pending', null],
+]) {
+  scenario = { score: 0.95, original: { id: 42, user_id: 'user-1', status, ...existingPhoto } };
   calls.length = 0;
   const res = mockRes();
-  await handler({ method: 'POST', headers: { authorization: 'Bearer x' },
-    body: { recipe: { name_ua: 'X', steps: 'boil', image: IMG }, editingRecipeId: 42, isPublicSubmission: false } }, res);
-  const providerCalled = calls.some(c => c.url.includes('sightengine.com'));
-  assert('edit, unchanged photo → provider NOT called', !providerCalled);
-  assert('edit, unchanged photo → flagged:false', res._json?.flagged === false, JSON.stringify(res._json));
+  await handler({
+    method: 'POST', headers: { authorization: 'Bearer x' },
+    body: { recipe: { name_ua: 'Updated text', steps: 'Mix', ...(image === undefined ? {} : { image }) },
+      editingRecipeId: 42, isPublicSubmission: status === 'pending' },
+  }, res);
+  const stored = { ...existingPhoto, ...res._json?.recipe };
+  if (image === undefined || image === IMG) {
+    assert(`${status} edit preserves the ${image === undefined ? 'omitted' : 'unchanged'} photo and moderation`,
+      res._status === 200 && Object.entries(existingPhoto).every(([key, value]) => stored[key] === value));
+    assert('retaining a photo needs no moderation slot or audit decision',
+      res._json?.flagged === false &&
+      !calls.some(c => /sightengine\.com|moderation_slot|image_moderation_log/.test(c.url)));
+  } else {
+    assert(`${status} edit explicitly removes a flagged photo (${JSON.stringify(image)})`,
+      res._status === 200 && stored.image === image &&
+      stored.is_image_flagged === false && stored.image_nsfw_score === null);
+  }
 }
 
 // ── 4. imageIsNew bypass impossible: client can't say "not new" for a NEW photo ──

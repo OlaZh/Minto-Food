@@ -49,11 +49,20 @@ const waterValueEl = document.getElementById('currentWaterText');
 const waterNormEl = document.getElementById('waterNormText');
 const waterFillEl = document.getElementById('waterFill');
 
-function animateCounter(el, from, to, duration = 650) {
+const counterFrames = new WeakMap();
+
+function updateCounter(el, to, animate) {
   if (!el) return;
+  cancelAnimationFrame(counterFrames.get(el));
+  counterFrames.delete(el);
+  const from = parseInt(el.textContent, 10) || 0;
+  if (!animate || from === to) {
+    el.textContent = to;
+    return;
+  }
   const startTime = performance.now();
   const diff = to - from;
-  if (diff === 0) { el.textContent = to; return; }
+  const duration = 650;
 
   const tick = (now) => {
     const elapsed = now - startTime;
@@ -61,11 +70,11 @@ function animateCounter(el, from, to, duration = 650) {
     // ease-out cubic
     const ease = 1 - Math.pow(1 - progress, 3);
     el.textContent = Math.round(from + diff * ease);
-    if (progress < 1) requestAnimationFrame(tick);
-    else el.textContent = to;
+    if (progress < 1) counterFrames.set(el, requestAnimationFrame(tick));
+    else counterFrames.delete(el);
   };
 
-  requestAnimationFrame(tick);
+  counterFrames.set(el, requestAnimationFrame(tick));
 }
 
 function updateMacroBars(protein, fat, carbs) {
@@ -119,7 +128,7 @@ function setCirclePercent(circleEl, current, max) {
   circleEl.style.strokeDasharray = `${percent}, 100`;
 }
 
-export function updateStats(consumed) {
+export function updateStats(consumed, { animate = true } = {}) {
   const dailyCaloriesNorm = getDailyCaloriesNorm();
   const proteinNorm = getProteinNorm();
   const fatNorm = getFatNorm();
@@ -130,7 +139,7 @@ export function updateStats(consumed) {
   const fat = consumed.fat ?? 0;
   const carbs = consumed.carbs ?? 0;
 
-  if (kcalCurrentEl) animateCounter(kcalCurrentEl, parseInt(kcalCurrentEl.textContent) || 0, Math.round(kcal));
+  updateCounter(kcalCurrentEl, Math.round(kcal), animate);
   if (kcalNormLabelEl) kcalNormLabelEl.textContent = formatText('ofKcal', { n: dailyCaloriesNorm });
   if (goalValueEl) goalValueEl.textContent = formatText('kcalValue', { n: dailyCaloriesNorm });
 
@@ -149,7 +158,7 @@ export function updateStats(consumed) {
   setCirclePercent(fCircleEl, fat, fatNorm);
   setCirclePercent(cCircleEl, carbs, carbsNorm);
 
-  if (kcalCurrentMobileEl) animateCounter(kcalCurrentMobileEl, parseInt(kcalCurrentMobileEl.textContent) || 0, Math.round(kcal));
+  updateCounter(kcalCurrentMobileEl, Math.round(kcal), animate);
   if (kcalNormMobileEl) kcalNormMobileEl.textContent = formatText('ofKcal', { n: dailyCaloriesNorm });
   if (pCurrentMobileEl) pCurrentMobileEl.textContent = Math.round(protein);
   if (fCurrentMobileEl) fCurrentMobileEl.textContent = Math.round(fat);
