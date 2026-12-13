@@ -1378,7 +1378,8 @@ function openMakePublicConfirm(recipe) {
 
       if (error) {
         console.error('Помилка публікації:', error);
-        showToast(t('publishError'), 'error');
+        const restricted = error.code === 'PT403' && error.message === 'recipe_publication_restricted';
+        showToast(t(restricted ? 'recipePublicationRestricted' : 'publishError'), 'error');
       } else {
         showToast(t('recipeSentModeration'), 'info');
         if (recipeParam) await openRecipeView(recipe.id);

@@ -66,6 +66,7 @@ const ALLOWED_FIELDS = [
 // Fields that require re-moderation when an already-published recipe is edited
 // (mirrors the client's previous moderatedFields list).
 const MODERATED_EDIT_FIELDS = ['image', 'steps', 'name_ua'];
+const PUBLICATION_RESTRICTION = 'recipe_publication_restricted';
 
 // recipes.id is an integer. Accept number or numeric string; anything else → null.
 function normalizeRecipeId(v) {
@@ -97,7 +98,10 @@ async function rest(method, path, body, extraHeaders = {}) {
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    throw new Error(`${method} ${path} (${res.status}): ${text.slice(0, 200)}`);
+    const error = new Error(`${method} ${path} (${res.status}): ${text.slice(0, 200)}`);
+    error.databaseCode = data?.code;
+    error.databaseMessage = data?.message;
+    throw error;
   }
   return data;
 }
@@ -343,8 +347,17 @@ export default async function handler(req, res) {
     }
   }
 
+  let profile;
+  try {
+    profile = (await rest('GET', `profiles?id=eq.${uid}&select=is_shadow_banned,is_banned,freeze_until`))?.[0];
+  } catch (err) {
+    console.error('Recipe author restrictions lookup failed:', err);
+    return res.status(500).json({ error: 'save_failed' });
+  }
+  if (isPublicSubmission && (profile?.is_banned === true || Date.parse(profile?.freeze_until) > Date.now())) {
+    return res.status(403).json({ error: PUBLICATION_RESTRICTION });
+  }
   // Shadow-banned authors always go to the queue.
-  const profile = (await rest('GET', `profiles?id=eq.${uid}&select=is_shadow_banned`))?.[0];
   const isShadowBanned = profile?.is_shadow_banned === true;
 
   // Moderate the EXACT photo we are about to persist.
@@ -448,6 +461,10 @@ export default async function handler(req, res) {
       staged: stageInfo.staged,
     });
   } catch (err) {
+    if (err.databaseCode === 'PT403' && err.databaseMessage === PUBLICATION_RESTRICTION) {
+      await releaseReservation(reservation, 'error', PUBLICATION_RESTRICTION);
+      return res.status(403).json({ error: PUBLICATION_RESTRICTION });
+    }
     console.error('save-recipe failed:', err);
     return res.status(500).json({ error: 'save_failed' });
   }

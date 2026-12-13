@@ -67,8 +67,8 @@ globalThis.fetch = async (url, opts = {}) => {
     return json(null);
   }
 
-  // REST: profiles (shadow ban)
-  if (u.includes('/rest/v1/profiles')) return json([{ is_shadow_banned: false }]);
+  // REST: profiles (moderation flags)
+  if (u.includes('/rest/v1/profiles')) return json([{ is_shadow_banned: false, ...scenario.profile }]);
 
   // REST: recipes GET (edit fetch) → return the "original"
   if (u.includes('/rest/v1/recipes?id=eq.') && (opts.method || 'GET') === 'GET') {
@@ -76,6 +76,9 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   // REST: recipes POST (create) / PATCH (edit) → echo back a saved row
   if (u.includes('/rest/v1/recipes')) {
+    if (scenario.publicationRestrictedOnWrite) {
+      return fail(403, { code: 'PT403', message: 'recipe_publication_restricted' });
+    }
     const body = opts.body ? JSON.parse(opts.body) : {};
     const row = Array.isArray(body) ? body[0] : body;
     return json([{ id: 42, ...row }]);
@@ -405,6 +408,53 @@ for (const extra of [0, 1, 2, 3]) {
   await handler({ method: 'POST', headers: { authorization: 'Bearer x' },
     body: { recipe: { name_ua: 'Updated text', image }, editingRecipeId: 42 } }, res);
   assert('unchanged legacy photo remains intact on text edits', res._status === 200 && res._json.recipe.image === image);
+}
+
+// Bans and freezes affect public submission, including the published-edit path.
+for (const [label, profile, editingRecipeId] of [
+  ['ban', { is_banned: true }, null],
+  ['freeze', { freeze_until: new Date(Date.now() + 60_000).toISOString() }, 42],
+]) {
+  scenario = { profile, original: { id: 42, user_id: 'user-1', status: 'published' } };
+  calls.length = 0;
+  const res = mockRes();
+  const request = { method: 'POST', headers: { authorization: 'Bearer x' }, body: {
+    recipe: { name_ua: 'Porridge', steps: 'Stir', image: IMG }, editingRecipeId, isPublicSubmission: true,
+  } };
+  await handler(request, res);
+  assert(`${label} blocks public saving before image moderation or any recipe write`,
+    res._status === 403 && res._json?.error === 'recipe_publication_restricted' &&
+    !calls.some(c => /reserve_moderation_slot|stage_recipe_update/.test(c.url) ||
+      (c.method !== 'GET' && /\/rest\/v1\/recipes(?:\?|$)/.test(c.url))));
+
+  calls.length = 0;
+  const privateRes = mockRes();
+  await handler({ ...request, body: { ...request.body, isPublicSubmission: false } }, privateRes);
+  const write = calls.find(c => c.method === 'POST' && /\/rest\/v1\/(recipes|rpc\/stage_recipe_update)$/.test(c.url));
+  const payload = JSON.parse(write?.body || '{}');
+  const savedFields = editingRecipeId === null ? payload : payload.p_direct;
+  assert(`${label} allows private saving`,
+    privateRes._status === 200 && savedFields?.is_public === false && savedFields?.status === 'draft');
+}
+{
+  scenario = { profile: { freeze_until: new Date(Date.now() - 60_000).toISOString() } };
+  const res = mockRes();
+  await handler({ method: 'POST', headers: { authorization: 'Bearer x' }, body: {
+    recipe: { name_ua: 'Soup', steps: 'Stir' }, isPublicSubmission: true,
+  } }, res);
+  assert('expired freeze allows a new public submission', res._status === 200 && res._json.recipe.status === 'pending');
+}
+{
+  scenario = { publicationRestrictedOnWrite: true };
+  calls.length = 0;
+  const res = mockRes();
+  await handler({ method: 'POST', headers: { authorization: 'Bearer x' }, body: {
+    recipe: { name_ua: 'Soup', steps: 'Stir', image: IMG }, isPublicSubmission: true,
+  } }, res);
+  const finalization = JSON.parse(calls.find(c => c.url.endsWith('/finalize_moderation_slot'))?.body || '{}');
+  assert('a restriction set during save returns 403 and closes the moderation reservation',
+    res._status === 403 && res._json?.error === 'recipe_publication_restricted' &&
+    finalization.p_recipe_id === null && finalization.p_decision === 'error');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

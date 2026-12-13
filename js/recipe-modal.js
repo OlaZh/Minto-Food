@@ -836,6 +836,7 @@ async function saveRecipe() {
     else if (err.code === 'content_required') showToast(t('rmNeedIngredientsOrSteps'), 'error');
     else if (err.code === 'image_too_large') showToast(t('rmImageTooLarge'), 'error');
     else if (err.code === 'rate_limited') showToast(t('rmRateLimited'), 'error');
+    else if (err.code === 'recipe_publication_restricted') showToast(t('recipePublicationRestricted'), 'error');
     else showToast(t('rmSaveError'), 'error');
     return;
   }

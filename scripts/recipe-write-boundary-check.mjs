@@ -22,7 +22,8 @@ try {
     CREATE TABLE auth.users(id uuid PRIMARY KEY);
     CREATE TABLE public.profiles(
       id uuid PRIMARY KEY REFERENCES auth.users, is_admin boolean NOT NULL,
-      display_name text, full_name text, private_setting text
+      display_name text, full_name text, private_setting text,
+      is_banned boolean DEFAULT false, freeze_until timestamptz
     );
     INSERT INTO auth.users VALUES ('${author}'), ('${other}'), ('${admin}');
     INSERT INTO public.profiles VALUES
@@ -41,7 +42,8 @@ try {
       USING (id = auth.uid() OR public.is_admin_user());
     CREATE TABLE public.recipes (
       id integer PRIMARY KEY, user_id uuid REFERENCES auth.users,
-      name_ua text, ingredients text, steps text, image text, notes text,
+      name_ua text, ingredients text, steps text, image text, notes text, category text,
+      kcal numeric, protein numeric, fat numeric, carbs numeric, fiber numeric, total_weight numeric,
       status text NOT NULL DEFAULT 'draft', is_public boolean NOT NULL DEFAULT false,
       entry_type text NOT NULL DEFAULT 'manual', deleted_at timestamptz, publish_at timestamptz,
       has_pending_update boolean NOT NULL DEFAULT false,
@@ -81,12 +83,15 @@ try {
   await db.exec(await readSql('preflight/20261212_recipe_write_boundary_preflight'));
   const profileGuard = await readSql('migrations/20261213_1000_protect_profile_admin_role');
   await db.exec(profileGuard);
-  const [{ rows: [profileCheck] }] = (await db.exec(profileGuard)).filter(result => result.rows.length);
-  assert.deepEqual(profileCheck, { profile_admin_guard_enabled: true, admin_count: 1 });
   await db.exec(migration);
   await db.exec(migration);
   const [{ rows: [checks] }] = (await db.exec(postflight)).filter(result => result.rows.length);
   for (const [name, passed] of Object.entries(checks)) assert.equal(passed, true, name);
+  const restrictions = await readSql('migrations/20261213_1100_recipe_publication_restrictions');
+  const [{ rows: [restrictionChecks] }] = (await db.exec(restrictions)).filter(result => result.rows.length);
+  assert.deepEqual(restrictionChecks, { profile_restrictions_guard_enabled: true, recipe_publication_guard_enabled: true });
+  const [{ rows: [profileCheck] }] = (await db.exec(profileGuard)).filter(result => result.rows.length);
+  assert.deepEqual(profileCheck, { profile_admin_guard_enabled: true, admin_count: 1 });
 
   // Model the database roles used by the app. No network or real accounts.
   const asRole = async (role, userId = '') => {
@@ -117,6 +122,27 @@ try {
   await db.query(`SELECT public.stage_recipe_update(2, $1, '{}'::jsonb, $2::jsonb)`,
     [author, JSON.stringify({ name_ua: 'Garden salad' })]);
   console.log('PASS the save service can create recipes and stage edits');
+
+  await asRole('authenticated', admin);
+  await db.query('UPDATE public.profiles SET is_banned = true WHERE id = $1', [author]);
+  await asRole('authenticated', author);
+  await assert.rejects(db.query('UPDATE public.profiles SET is_banned = false WHERE id = $1', [author]),
+    { code: '42501', message: /Changing publication restrictions/ });
+  await assert.rejects(db.query("UPDATE public.recipes SET is_public = true, status = 'pending' WHERE id = 1"),
+    { code: 'PT403' });
+  await asRole('service_role');
+  await assert.rejects(db.query(`INSERT INTO public.recipes (id, user_id, name_ua, steps, status, is_public)
+    VALUES (3, $1, 'Soup', 'Simmer', 'pending', true)`, [author]), { code: 'PT403' });
+  assert.deepEqual((await db.query(`UPDATE public.recipes SET is_public = false, steps = 'Simmer gently'
+    WHERE id = 1 RETURNING status`)).rows, [{ status: 'draft' }]);
+
+  await asRole('authenticated', admin);
+  await db.query("UPDATE public.profiles SET is_banned = false, freeze_until = now() + interval '1 day' WHERE id = $1", [author]);
+  await asRole('service_role');
+  await assert.rejects(db.query(`SELECT public.stage_recipe_update(2, $1, $2::jsonb, $3::jsonb)`,
+    [author, JSON.stringify({ is_public: true }), JSON.stringify({ name_ua: 'Edited salad' })]), { code: 'PT403' });
+  await db.query("UPDATE public.profiles SET freeze_until = now() - interval '1 day' WHERE id = $1", [author]);
+  console.log('PASS ban and freeze protect public recipe writes while private saves and moderator actions work');
 
   await asRole('authenticated', author);
   const { rows: [notes] } = await db.query(`UPDATE public.recipes SET notes = 'Serve warm'
@@ -218,14 +244,19 @@ try {
   await db.exec(await readSql('migrations/20261212_1830_scope_recipe_ingredient_reads_rollback'));
   await db.exec(await readSql('migrations/20261212_1820_restrict_profile_reads_rollback'));
   await db.exec(await readSql('migrations/20261212_1810_public_recipe_author_and_nickname_rollback'));
+  await db.exec(await readSql('migrations/20261213_1100_recipe_publication_restrictions_rollback'));
   await db.exec(await readSql('migrations/20261212_1800_recipe_write_boundary_rollback'));
   await db.exec(await readSql('migrations/20261213_1000_protect_profile_admin_role_rollback'));
   const { rows: [rolledBack] } = await db.query(`SELECT
     to_regprocedure('public.guard_recipe_client_write()') IS NULL AS guard_removed,
     to_regprocedure('public.guard_profile_admin_write()') IS NULL AS profile_guard_removed,
+    to_regprocedure('public.guard_profile_publication_restrictions()') IS NULL
+      AND to_regprocedure('public.guard_recipe_publication_restrictions()') IS NULL AS publication_guards_removed,
     count(*) FILTER (WHERE permissive = 'RESTRICTIVE')::int AS restrictive_policies
     FROM pg_policies WHERE schemaname = 'public' AND tablename = 'recipe_pending_updates'`);
-  assert.deepEqual(rolledBack, { guard_removed: true, profile_guard_removed: true, restrictive_policies: 0 });
+  assert.deepEqual(rolledBack, {
+    guard_removed: true, profile_guard_removed: true, publication_guards_removed: true, restrictive_policies: 0,
+  });
   assert.deepEqual((await db.query('SELECT id, notes FROM public.recipes WHERE id = 1')).rows, [{ id: 1, notes: 'Serve warm' }]);
   console.log('PASS rollback removes only the migration objects');
 } finally {
