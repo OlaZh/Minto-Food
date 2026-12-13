@@ -9,6 +9,7 @@ import { lockScroll, unlockScroll } from './scroll-lock.js';
 import { t } from './i18n-apply.js';
 import { iconChevronDown, iconUser, iconShield, iconLogOut, iconEye } from './icons.js';
 import { getAdminAppOrigin, getMainSiteUrl } from './runtime-config.js';
+import { setStorageAccount } from './storage.js';
 
 // =============================================================
 // СТАН
@@ -16,6 +17,7 @@ import { getAdminAppOrigin, getMainSiteUrl } from './runtime-config.js';
 
 let currentUser = null;
 let onAuthChangeCallback = null;
+let authRevision = 0;
 
 // isAdmin кеш на сесію — null = не перевірено, true/false = відомо
 let _isAdminCache = null;
@@ -107,7 +109,9 @@ export async function initAuth(onAuthChange = null) {
 
   // Слухаємо зміни стану авторизації
   supabase.auth.onAuthStateChange((event, session) => {
+    ++authRevision;
     currentUser = session?.user || null;
+    setStorageAccount(currentUser?.id);
 
     updateAuthUI();
 
@@ -180,11 +184,15 @@ export async function initAuth(onAuthChange = null) {
 
   // Перевіряємо поточну сесію
   try {
+    const revision = authRevision;
     const {
       data: { session },
     } = await supabase.auth.getSession();
-    currentUser = session?.user || null;
-    updateAuthUI();
+    if (revision === authRevision) {
+      currentUser = session?.user || null;
+      setStorageAccount(currentUser?.id);
+      updateAuthUI();
+    }
   } finally {
     document.documentElement.classList.add('auth-state-ready');
   }
@@ -383,6 +391,9 @@ export async function updatePassword(newPassword) {
 // =============================================================
 
 export async function signOut() {
+  ++authRevision;
+  currentUser = null;
+  setStorageAccount(null);
   // Видаляємо storage одразу — до мережевого запиту Supabase
   _clearAuthStorage();
   const { error } = await supabase.auth.signOut();

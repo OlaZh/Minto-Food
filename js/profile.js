@@ -20,6 +20,10 @@ import {
   getWaterNorm,
   getMeasurementSystem,
   setMeasurementSystem,
+  getAccountItem,
+  setAccountItem,
+  cacheHealthNorms,
+  STORAGE_KEYS,
 } from './storage.js';
 import { initCustomSelect, setSelectValue, initSelectsGlobalListener, showConfirmModal } from './ui-components.js';
 import { calcDailyNorm } from './health-core.js';
@@ -101,7 +105,7 @@ const ACTIVITY_METRICS = {
 
 // Вага користувача (кг) для розрахунку калорій; 70 кг — розумний дефолт.
 function getUserWeightKg() {
-  const storedWeight = parseInputNumber(localStorage.getItem('userWeight'));
+  const storedWeight = parseInputNumber(getAccountItem(STORAGE_KEYS.USER_WEIGHT));
   if (Number.isFinite(storedWeight)) return storedWeight;
 
   const formWeight = displayWeightToKg(document.getElementById('weight')?.value, currentMeasurementSystem);
@@ -383,10 +387,10 @@ function applyMeasurementSystem(nextSystem) {
   syncUnitBtns();
 
   const metricWeight =
-    parseInputNumber(localStorage.getItem('userWeight')) ||
+    parseInputNumber(getAccountItem(STORAGE_KEYS.USER_WEIGHT)) ||
     displayWeightToKg(form?.weight?.value, currentMeasurementSystem);
   const metricHeight =
-    parseInputNumber(localStorage.getItem('userHeight')) ||
+    parseInputNumber(getAccountItem(STORAGE_KEYS.USER_HEIGHT)) ||
     displayHeightToCm(form?.height?.value, currentMeasurementSystem);
   if (Number.isFinite(metricWeight) && Number.isFinite(metricHeight)) {
     updateBMI(metricWeight, metricHeight);
@@ -1330,49 +1334,33 @@ function renderAll(data) {
 
   updateBMI(data.weight, data.height);
 
-  localStorage.setItem('dailyCaloriesNorm', data.calories);
-  localStorage.setItem('userProtein', data.protein);
-  localStorage.setItem('userFat', data.fat);
-  localStorage.setItem('userCarbs', data.carbs);
-  localStorage.setItem('userWater', data.water);
-  localStorage.setItem('userWeight', data.weight);
-  localStorage.setItem('userHeight', data.height);
-  localStorage.setItem('userGoal', data.goal);
+  cacheHealthNorms(data);
+  setAccountItem(STORAGE_KEYS.USER_WEIGHT, data.weight);
+  setAccountItem(STORAGE_KEYS.USER_HEIGHT, data.height);
+  setAccountItem(STORAGE_KEYS.USER_GOAL, data.goal);
 }
 
 // =====================================
 // SUPABASE — LOAD PROFILE
 // =====================================
 
-async function loadProfileFromSupabase() {
-  const user = getCurrentUser();
-
-  if (!user) {
-    loadFromLocalStorage();
-    return;
-  }
-
+async function loadProfileFromSupabase(user) {
   const { data, error } = await supabase
     .from('user_profiles')
-    .select('*')
+    .select('age, height, weight, gender, activity, goal, calories, protein, fat, carbs, water, target_weight')
     .eq('user_id', user.id)
     .maybeSingle();
+  if (getCurrentUser()?.id !== user.id) return;
 
-  if (error || !data) {
-    loadFromLocalStorage();
-    return;
-  }
+  const serverProfile = error ? null : data;
+  const saved = serverProfile ?? getAccountItem(STORAGE_KEYS.USER_PROFILE);
+  if (!saved) return;
 
-  fillForm(data);
-  renderAll(data);
-  updateProfileHeader(user);
-}
-
-function loadFromLocalStorage() {
-  const saved = JSON.parse(localStorage.getItem('userProfile') || 'null');
-  if (saved) {
-    fillForm(saved);
-    renderAll(saved);
+  fillForm(saved);
+  renderAll(saved);
+  if (serverProfile) {
+    setAccountItem(STORAGE_KEYS.USER_PROFILE, serverProfile);
+    void updateProfileHeader(user);
   }
 }
 
@@ -1406,6 +1394,7 @@ async function updateProfileHeader(user) {
     .select('display_name, full_name')
     .eq('id', user.id)
     .maybeSingle();
+  if (getCurrentUser()?.id !== user.id) return;
 
   const name =
     profileData?.display_name ||
@@ -1449,14 +1438,7 @@ async function updateProfileHeader(user) {
 // SUPABASE — SAVE PROFILE
 // =====================================
 
-async function saveProfileToSupabase(data) {
-  const user = getCurrentUser();
-
-  if (!user) {
-    localStorage.setItem('userProfile', JSON.stringify(data));
-    return;
-  }
-
+async function saveProfileToSupabase(data, user) {
   const payload = {
     user_id: user.id,
     name: user.user_metadata?.full_name || user.user_metadata?.name || '',
@@ -1477,6 +1459,7 @@ async function saveProfileToSupabase(data) {
   };
 
   const { error } = await supabase.from('user_profiles').upsert(payload, { onConflict: 'user_id' });
+  if (getCurrentUser()?.id !== user.id) return;
 
   if (error) {
     console.error('Помилка збереження профілю:', error);
@@ -1484,7 +1467,7 @@ async function saveProfileToSupabase(data) {
     return;
   }
 
-  localStorage.setItem('userProfile', JSON.stringify(data));
+  setAccountItem(STORAGE_KEYS.USER_PROFILE, data);
   showToast(t('profileSaved'));
 }
 
@@ -1499,17 +1482,17 @@ function generateWeightAdvice() {
   if (!adviceContainer) return;
 
   const weight = parseFloat(
-    localStorage.getItem('userWeight') ||
+    getAccountItem(STORAGE_KEYS.USER_WEIGHT) ||
       displayWeightToKg(document.getElementById('weight')?.value, currentMeasurementSystem) ||
       0,
   );
   const height = parseFloat(
-    localStorage.getItem('userHeight') ||
+    getAccountItem(STORAGE_KEYS.USER_HEIGHT) ||
       displayHeightToCm(document.getElementById('height')?.value, currentMeasurementSystem) ||
       0,
   );
   const goal =
-    localStorage.getItem('userGoal') || document.getElementById('goalInput')?.value || 'maintain';
+    getAccountItem(STORAGE_KEYS.USER_GOAL) || document.getElementById('goalInput')?.value || 'maintain';
   const targetWeight =
     displayWeightToKg(
       document.getElementById('targetWeight')?.value ||
@@ -1558,7 +1541,7 @@ function generateWeightAdvice() {
   if (targetWeight > 0 && weight > 0) {
     const diff = Math.abs(weightDiff);
     const direction = weightDiff > 0 ? t('goalLoseVerb') : t('goalGainVerb');
-    const startWeight = parseFloat(localStorage.getItem('startWeight') || weight);
+    const startWeight = parseFloat(getAccountItem(STORAGE_KEYS.START_WEIGHT) || weight);
     const totalToLose = Math.abs(startWeight - targetWeight);
     const alreadyLost = Math.abs(startWeight - weight);
     const progressPercent =
@@ -1890,11 +1873,11 @@ function updateTodayStats() {
   if (countEl) countEl.textContent = totalCount;
 
   updateCalorieImpact(totalCalories);
-  localStorage.setItem('todayBurnedCalories', totalCalories);
+  setAccountItem(STORAGE_KEYS.TODAY_BURNED_CALORIES, totalCalories);
 }
 
 function updateCalorieImpact(burnedCalories) {
-  const baseCalories = parseInt(localStorage.getItem('dailyCaloriesNorm') || 0);
+  const baseCalories = parseInt(getAccountItem(STORAGE_KEYS.DAILY_CALORIES, 0) ?? 0);
   const totalCalories = baseCalories + burnedCalories;
 
   const baseEl = document.getElementById('impactBaseCalories');
@@ -2545,7 +2528,7 @@ function initCaloriesInlineEdit() {
   function startEdit() {
     if (editing) return;
     editing = true;
-    const current = parseInt(localStorage.getItem('dailyCaloriesNorm') || '0');
+    const current = parseInt(getAccountItem(STORAGE_KEYS.DAILY_CALORIES, 0) ?? 0);
     inputEl.value = current || '';
     inputEl.hidden = false;
     displayEl.hidden = true;
@@ -2561,18 +2544,17 @@ function initCaloriesInlineEdit() {
     inputEl.hidden = true;
     displayEl.hidden = false;
 
+    const user = getCurrentUser();
+    if (!user || user.id !== authenticatedProfileUserId) return;
     if (!val || val < 500 || val > 10000) return;
 
     displayEl.textContent = `${val} ${t('kcalShort')}`;
-    localStorage.setItem('dailyCaloriesNorm', val);
+    setAccountItem(STORAGE_KEYS.DAILY_CALORIES, val);
 
-    const user = getCurrentUser();
-    if (user) {
-      await supabase
-        .from('user_profiles')
-        .upsert({ user_id: user.id, calories: val }, { onConflict: 'user_id' });
-    }
-    showToast(t('caloriesUpdated'));
+    await supabase
+      .from('user_profiles')
+      .upsert({ user_id: user.id, calories: val }, { onConflict: 'user_id' });
+    if (getCurrentUser()?.id === user.id) showToast(t('caloriesUpdated'));
   }
 
   function cancelEdit() {
@@ -2626,6 +2608,7 @@ async function loadProfileStreak(userId) {
 }
 
 let authenticatedProfileInitPromise = null;
+let authenticatedProfileUserId = null;
 
 async function initAuthenticatedProfile(user) {
   initCustomSelect('genderSelect', 'genderInput');
@@ -2636,7 +2619,8 @@ async function initAuthenticatedProfile(user) {
   recordWeightBtn?.addEventListener('click', recordNewWeight);
 
   initSelectsGlobalListener();
-  await loadProfileFromSupabase();
+  await loadProfileFromSupabase(user);
+  if (getCurrentUser()?.id !== user.id) return;
 
   // Streak і checklist — незалежні блоки. Checklist не повинен зникати лише
   // через те, що RPC серії для нового акаунта відповідає із затримкою.
@@ -2651,8 +2635,9 @@ async function initAuthenticatedProfile(user) {
 }
 
 function ensureAuthenticatedProfile(user) {
-  if (!user) return Promise.resolve();
+  if (!user || getCurrentUser()?.id !== user.id) return Promise.resolve();
   if (!authenticatedProfileInitPromise) {
+    authenticatedProfileUserId = user.id;
     authenticatedProfileInitPromise = initAuthenticatedProfile(user).catch((error) => {
       authenticatedProfileInitPromise = null;
       throw error;
@@ -2663,6 +2648,11 @@ function ensureAuthenticatedProfile(user) {
 
 async function initProfile() {
   const user = await initAuth((event, user) => {
+    if (user && authenticatedProfileUserId && user.id !== authenticatedProfileUserId) {
+      window.location.reload();
+      return;
+    }
+
     if (event === 'SIGNED_IN' && user) {
       // Не запускаємо Supabase-запити всередині auth callback: від'єднуємо
       // повну ініціалізацію профілю від внутрішнього auth-lock.
@@ -2772,6 +2762,8 @@ async function initOnboardingChecklist(user) {
 if (form) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const user = getCurrentUser();
+    if ((user?.id ?? null) !== authenticatedProfileUserId) return;
 
     const age = +form.age.value;
     const height = displayHeightToCm(form.height.value, currentMeasurementSystem);
@@ -2806,7 +2798,7 @@ if (form) {
     };
 
     renderAll(data);
-    await saveProfileToSupabase(data);
+    if (user) await saveProfileToSupabase(data, user);
   });
 }
 

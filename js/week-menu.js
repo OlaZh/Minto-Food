@@ -1,10 +1,12 @@
 ﻿import { supabase } from './supabaseClient.js';
 import { i18n } from './i18n.js';
 import { initRecipeModal, openRecipeModal } from './recipe-modal.js';
-import { initAuth } from './auth.js';
+import { getCurrentUser, initAuth, requireAuth } from './auth.js';
 import { showToast, escapeHTML, getLocalDateString, pluralUA, convertToBaseUnit } from './utils.js';
 import { showLoading, showEmpty, showConfirmModal } from './ui-components.js';
-import { getLang, setLang, saveWeekShoppingList, setItem, getItem } from './storage.js';
+import {
+  getLang, setLang, saveWeekShoppingList, setAccountItem, getAccountItem, STORAGE_KEYS,
+} from './storage.js';
 import { getRecipeDisplayName } from './recipe-utils.js';
 import { recipeClassificationLabels } from './recipe-classification-values.js';
 import { iconMoreVertical, iconPlus, iconAlert, iconBookOpen, iconGlobe, iconClose } from './icons.js';
@@ -669,7 +671,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function exportToShoppingList() {
+    if (!requireAuth() || !currentUser) return;
+
     const view = weekView;
+    const userId = currentUser.id;
     // Збираємо всі recipe_id з поточного тижня
     const recipeIds = [];
 
@@ -693,7 +698,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       .from('product_recipe')
       .select('amount, unit, ingredient_id, products(id, name_ua, name_en, name_pl), recipe_id')
       .in('recipe_id', recipeIds);
-    if (view !== weekView) return;
+    if (view !== weekView || getCurrentUser()?.id !== userId) return;
 
     if (error) {
       console.error(t('shoppingBuildError'), error);
@@ -752,21 +757,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (copyWeekBtn) {
     copyWeekBtn.addEventListener('click', () => {
+      if (!requireAuth() || !currentUser) return;
+
       const snapshot = JSON.parse(JSON.stringify(weekMealsState));
-      setItem('copied_week', snapshot);
+      setAccountItem(STORAGE_KEYS.COPIED_WEEK, snapshot);
       showToast(t('weekCopied'));
     });
   }
 
   if (pasteWeekBtn) {
     pasteWeekBtn.addEventListener('click', async () => {
-      const saved = getItem('copied_week');
-      if (!saved) {
+      if (!requireAuth() || !currentUser) return;
+
+      const copiedState = getAccountItem(STORAGE_KEYS.COPIED_WEEK);
+      if (!copiedState) {
         showToast(t('noCopiedWeek'), 'info');
         return;
       }
 
-      const copiedState = typeof saved === 'string' ? JSON.parse(saved) : saved;
       const view = weekView;
       const weekStartStr = getLocalDateString(currentWeekStart);
       const user = currentUser;

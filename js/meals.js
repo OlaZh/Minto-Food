@@ -2,19 +2,23 @@ import { updateStats, updateWaterUI } from './stats.js';
 import { iconTrash, iconPlus, iconBarcode } from './icons.js';
 import { i18n } from './i18n.js';
 import { supabase } from './supabaseClient.js';
-import { initAuth, requireAuth } from './auth.js';
+import { getCurrentUser, initAuth, requireAuth } from './auth.js';
 import { initBarcodeScanner } from './barcode-scanner.js';
 import { decodeHTMLEntities, escapeHTML, getLocalDateString, showToast, setButtonLoading } from './utils.js';
-import { getLang, setLang, getItem, setItem } from './storage.js';
+import {
+  getLang, setLang, getAccountItem, setAccountItem, cacheHealthNorms, STORAGE_KEYS,
+} from './storage.js';
 import { showConfirmModal } from './ui-components.js';
 import { recipeClassificationLabels } from './recipe-classification-values.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   let currentSelectedDate = getLocalDateString();
   let currentUser;
+  let accountSession = 0;
   let dayView = 0;
   let mealsRequest = 0;
   let waterRequest = 0;
+  let waterTotal = 0;
 
   // ================== LANGUAGE ==================
   let lang = getLang();
@@ -64,12 +68,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function resetDayView() {
     ++dayView;
+    waterTotal = 0;
     clearMeals();
     closeModal();
     closeCreateProductModal();
     renderAllMeals();
     renderSummary({ animate: false });
-    updateWaterUI(0);
+    updateWaterUI(waterTotal);
   }
 
   function loadDay() {
@@ -80,11 +85,27 @@ document.addEventListener('DOMContentLoaded', async () => {
   function setMealsUser(user) {
     if (currentUser !== undefined && currentUser?.id === user?.id) return;
     currentUser = user ?? null;
+    const session = ++accountSession;
     resetDayView();
     const view = dayView;
     window.setTimeout(() => {
+      if (session !== accountSession) return;
       if (view === dayView) loadDay();
+      if (user) void loadHealthNorms(user.id, session);
     }, 0);
+  }
+
+  async function loadHealthNorms(userId, session) {
+    const { data } = await supabase
+      .from('user_profiles')
+      .select('calories, protein, fat, carbs, water')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (session !== accountSession || getCurrentUser()?.id !== userId || !data) return;
+
+    cacheHealthNorms(data);
+    renderSummary({ animate: false });
+    updateWaterUI(waterTotal);
   }
 
   async function loadMealsFromSupabase() {
@@ -136,8 +157,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    const total = data ? data.reduce((acc, item) => acc + Number(item.amount), 0) : 0;
-    updateWaterUI(total);
+    waterTotal = data ? data.reduce((acc, item) => acc + Number(item.amount), 0) : 0;
+    updateWaterUI(waterTotal);
   }
 
   async function addWaterToSupabase(amount) {
@@ -185,26 +206,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function copyDay() {
+    if (!requireAuth() || !currentUser) return;
+
     const snapshot = JSON.parse(JSON.stringify(mealsState));
     const hasItems = Object.values(snapshot).some((arr) => arr.length > 0);
     if (!hasItems) {
       showToast(t('copyNoMeals'), 'info');
       return;
     }
-    setItem('copied_day', snapshot);
+    setAccountItem(STORAGE_KEYS.COPIED_DAY, snapshot);
     showToast(t('dayCopied'));
   }
 
   async function pasteDay() {
     if (!requireAuth() || !currentUser) return;
 
-    const saved = getItem('copied_day');
-    if (!saved) {
+    const copiedMeals = getAccountItem(STORAGE_KEYS.COPIED_DAY);
+    if (!copiedMeals) {
       showToast(t('noCopiedDay'), 'info');
       return;
     }
-
-    const copiedMeals = typeof saved === 'string' ? JSON.parse(saved) : saved;
 
     const view = dayView;
     const date = currentSelectedDate;

@@ -20,6 +20,7 @@ export const STORAGE_KEYS = {
   USER_ACTIVITY: 'userActivity',
   USER_GOAL: 'userGoal',
   TARGET_WEIGHT: 'targetWeight',
+  START_WEIGHT: 'startWeight',
 
   // Норми КБЖУ
   DAILY_CALORIES: 'dailyCaloriesNorm',
@@ -34,6 +35,7 @@ export const STORAGE_KEYS = {
 
   // Тимчасові дані
   WEEK_SHOPPING_LIST: 'week_shopping_list',
+  COPIED_DAY: 'copied_day',
   COPIED_WEEK: 'copied_week',
 
   // Налаштування
@@ -98,17 +100,46 @@ export function removeItem(key) {
   }
 }
 
+let storageAccountId = null;
+
+export function setStorageAccount(userId) {
+  storageAccountId = userId ?? null;
+}
+
+function accountKey(key) {
+  return `mintofood:account:${storageAccountId}:${key}`;
+}
+
+export function getAccountItem(key, defaultValue = null) {
+  return storageAccountId ? getItem(accountKey(key), defaultValue) : defaultValue;
+}
+
+export function setAccountItem(key, value) {
+  if (storageAccountId) setItem(accountKey(key), value);
+}
+
+function removeAccountItem(key) {
+  if (storageAccountId) removeItem(accountKey(key));
+}
+
 // =============================================================
 // НОРМИ КБЖУ — Єдине джерело правди
 // =============================================================
+
+export function cacheHealthNorms({ calories, protein, fat, carbs, water }) {
+  setAccountItem(STORAGE_KEYS.DAILY_CALORIES, calories ?? null);
+  setAccountItem(STORAGE_KEYS.USER_PROTEIN, protein ?? null);
+  setAccountItem(STORAGE_KEYS.USER_FAT, fat ?? null);
+  setAccountItem(STORAGE_KEYS.USER_CARBS, carbs ?? null);
+  setAccountItem(STORAGE_KEYS.USER_WATER, water ?? null);
+}
 
 /**
  * Отримати норму води (в літрах)
  * @returns {number} - Літри
  */
 export function getWaterNorm() {
-  const saved = localStorage.getItem(STORAGE_KEYS.USER_WATER);
-  if (!saved) return 2.5;
+  const saved = getAccountItem(STORAGE_KEYS.USER_WATER) ?? 2.5;
   return Number(String(saved).replace(',', '.'));
 }
 
@@ -117,8 +148,7 @@ export function getWaterNorm() {
  * @returns {number} - Калорії
  */
 export function getDailyCaloriesNorm() {
-  const saved = localStorage.getItem(STORAGE_KEYS.DAILY_CALORIES);
-  return saved ? Number(saved) : 2000;
+  return Number(getAccountItem(STORAGE_KEYS.DAILY_CALORIES) ?? 2000);
 }
 
 /**
@@ -126,8 +156,7 @@ export function getDailyCaloriesNorm() {
  * @returns {number} - Грами
  */
 export function getProteinNorm() {
-  const saved = localStorage.getItem(STORAGE_KEYS.USER_PROTEIN);
-  return saved ? Number(saved) : 100;
+  return Number(getAccountItem(STORAGE_KEYS.USER_PROTEIN) ?? 100);
 }
 
 /**
@@ -135,8 +164,7 @@ export function getProteinNorm() {
  * @returns {number} - Грами
  */
 export function getFatNorm() {
-  const saved = localStorage.getItem(STORAGE_KEYS.USER_FAT);
-  return saved ? Number(saved) : 70;
+  return Number(getAccountItem(STORAGE_KEYS.USER_FAT) ?? 70);
 }
 
 /**
@@ -144,8 +172,7 @@ export function getFatNorm() {
  * @returns {number} - Грами
  */
 export function getCarbsNorm() {
-  const saved = localStorage.getItem(STORAGE_KEYS.USER_CARBS);
-  return saved ? Number(saved) : 250;
+  return Number(getAccountItem(STORAGE_KEYS.USER_CARBS) ?? 250);
 }
 
 // =============================================================
@@ -209,7 +236,7 @@ export function setMeasurementSystem(system) {
  * @returns {Array} - Список продуктів
  */
 export function getWeekShoppingList() {
-  return getItem(STORAGE_KEYS.WEEK_SHOPPING_LIST, []);
+  return getAccountItem(STORAGE_KEYS.WEEK_SHOPPING_LIST, []);
 }
 
 /**
@@ -217,12 +244,12 @@ export function getWeekShoppingList() {
  * @param {Array} list - Список продуктів
  */
 export function saveWeekShoppingList(list) {
-  setItem(STORAGE_KEYS.WEEK_SHOPPING_LIST, list);
+  setAccountItem(STORAGE_KEYS.WEEK_SHOPPING_LIST, list);
 }
 
 /**
  * Очистити тимчасовий список покупок
  */
 export function clearWeekShoppingList() {
-  removeItem(STORAGE_KEYS.WEEK_SHOPPING_LIST);
+  removeAccountItem(STORAGE_KEYS.WEEK_SHOPPING_LIST);
 }
