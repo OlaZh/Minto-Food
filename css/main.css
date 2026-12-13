@@ -4400,6 +4400,13 @@ svg[viewBox="0 0 24 24"] {
   height: 48px;
 }
 
+.recipe-detail__author {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 /* Desktop recipe spread; mobile keeps a single scrolling column. */
 @media (min-width: 1024px) {
   #view-recipe-modal {

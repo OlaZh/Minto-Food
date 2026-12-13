@@ -8,7 +8,7 @@ import { initAuth, isLoggedIn, openAuthModal } from './auth.js';
 import { iconShare, iconPlate, iconLeaf, iconBookOpen, iconStar } from './icons.js';
 import { safeImageUrl } from './utils.js';
 import { getRecipeSource, renderSourcePanel } from './recipe-sources.js';
-import { getRecipeDisplayIngredients, getRecipeDisplaySteps } from './recipe-utils.js';
+import { getRecipeAuthorName, getRecipeDisplayIngredients, getRecipeDisplaySteps } from './recipe-utils.js';
 import { RECIPE_CLASSIFICATION_COLUMNS, recipeClassificationLabels, recipeCookingMethodLabels } from './recipe-classification-values.js';
 
 // UI-лейбли тіла сторінки рецепту (ключі _getLang(): 'uk' | 'en' | 'pl')
@@ -109,7 +109,7 @@ async function init() {
     .select(`
       id, name_ua, name_en, name_pl, slug, image, kcal, protein, fat, carbs,
       ingredients, ingredients_en, ingredients_pl, steps, steps_en, steps_pl, ${RECIPE_CLASSIFICATION_COLUMNS},
-      user_id, created_at, prep_time_min, cook_time_min, total_time_min, recipe_yield,
+      user_id, status, is_public, entry_type, created_at, prep_time_min, cook_time_min, total_time_min, recipe_yield,
       author_profile:recipe_author_profiles(display_name)
     `)
     .eq('slug', _slug)
@@ -122,10 +122,8 @@ async function init() {
   _recipe = recipe;
 
   // Паралельно: автор + інгредієнти
-  const [authorRes, ingRes, ratingRes] = await Promise.all([
-    recipe.user_id
-      ? supabase.rpc('get_public_recipe_author_name', { p_recipe_id: recipe.id })
-      : Promise.resolve({ data: null }),
+  const [authorName, ingRes, ratingRes] = await Promise.all([
+    getRecipeAuthorName(supabase, recipe),
     supabase
       .from('product_recipe')
       .select('amount, unit, ingredient:products(name_ua, name_en, name_pl)')
@@ -135,9 +133,6 @@ async function init() {
     }),
   ]);
 
-  const authorName  = recipe.user_id
-    ? authorRes.data ?? null
-    : recipe.author_profile?.display_name || null;
   const ingredients = ingRes.data ?? [];
   const ratingSummary = ratingRes.data?.[0];
   if (ratingRes.error) {

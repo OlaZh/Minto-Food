@@ -8,7 +8,7 @@ import { initAuth } from './auth.js';
 import { showToast, escapeHTML, safeImageUrl, withButtonLoading } from './utils.js';
 import { getLang } from './storage.js';
 import { i18n } from './i18n.js';
-import { getRecipeDisplayName, getRecipeDisplayIngredients, getRecipeDisplaySteps } from './recipe-utils.js';
+import { getRecipeAuthorName, getRecipeDisplayName, getRecipeDisplayIngredients, getRecipeDisplaySteps } from './recipe-utils.js';
 import { lockScroll, unlockScroll } from './scroll-lock.js';
 import { showLoading, showConfirmModal } from './ui-components.js';
 import { initRecipeModal, openRecipeModal, openRecipeModalForEdit } from './recipe-modal.js';
@@ -998,6 +998,8 @@ function renderRecipePhoto(recipe) {
 
 export async function openRecipeView(recipeId) {
   const generation = ++sourceViewGeneration;
+  const authorField = document.getElementById('view-author');
+  if (authorField) authorField.hidden = true;
   document.getElementById('view-source')?.remove();
   document.querySelector('.source-convert')?.remove();
   if (!currentUser) {
@@ -1010,7 +1012,7 @@ export async function openRecipeView(recipeId) {
 
   const { data: recipe, error } = await supabase
     .from('recipes')
-    .select('*')
+    .select('*, author_profile:recipe_author_profiles(display_name)')
     .eq('id', recipeId)
     .single();
 
@@ -1042,6 +1044,7 @@ export async function openRecipeView(recipeId) {
     getRecipeRatingSummaries([recipe.id]),
     getOwnRecipeRating(recipe.id),
   ]);
+  const authorPromise = getRecipeAuthorName(supabase, recipe, currentUser?.id);
   if (isOwn) {
     try {
       const source = await getRecipeSource(recipe.id);
@@ -1055,7 +1058,7 @@ export async function openRecipeView(recipeId) {
     button.textContent = sourceText('convert');
     button.addEventListener('click', () => editRecipe(recipe, true)); sourceHost.after(button);
   }
-  const [ratingSummaries, ownRating] = await ratingsPromise;
+  const [[ratingSummaries, ownRating], authorName] = await Promise.all([ratingsPromise, authorPromise]);
   if (generation !== sourceViewGeneration) return;
   const ratingSummary = ratingSummaries.get(Number(recipe.id));
   recipe.rating = ratingSummary?.rating ?? 0;
@@ -1067,6 +1070,10 @@ export async function openRecipeView(recipeId) {
   };
 
   setT('view-title', name);
+  if (authorField) {
+    authorField.textContent = authorName ? t('recipeByAuthor').replace('{author}', () => authorName) : '';
+    authorField.hidden = !authorName;
+  }
   setT('view-calories', formatRecipeMacroValue(recipe.kcal, 0));
   const classification = document.getElementById('view-classification');
   if (classification) {
