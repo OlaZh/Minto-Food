@@ -64,7 +64,7 @@ const RULES: TagRule[] = [
   },
 
   // Cooking method
-  { code: 'baked',    test: c => c.cookingMethods.includes('baking') },
+  { code: 'baked',    test: c => c.cookingMethods.some(method => method === 'baking' || method === 'bread_and_pastry_baking') },
   { code: 'fried',    test: c => c.cookingMethods.includes('frying') },
   { code: 'steamed',  test: c => c.cookingMethods.includes('steaming') },
   { code: 'raw',      test: c => c.cookingMethods.includes('fresh') },

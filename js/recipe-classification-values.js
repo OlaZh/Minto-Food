@@ -28,7 +28,8 @@ export const DISH_TYPES = [
 export const COOKING_METHODS = [
   { value: 'boiling', ua: 'Варіння', en: 'Boiling', pl: 'Gotowanie' },
   { value: 'frying', ua: 'Смаження', en: 'Frying', pl: 'Smażenie' },
-  { value: 'baking', ua: 'Запікання', en: 'Baking', pl: 'Pieczenie' },
+  { value: 'baking', ua: 'Запікання', en: 'Roasting', pl: 'Pieczenie potraw' },
+  { value: 'bread_and_pastry_baking', ua: 'Випікання', en: 'Baking', pl: 'Pieczenie ciast i pieczywa' },
   { value: 'steaming', ua: 'На парі', en: 'Steaming', pl: 'Na parze' },
   { value: 'grilling', ua: 'На грилі', en: 'Grilling', pl: 'Grillowanie' },
   { value: 'stewing', ua: 'Тушкування', en: 'Stewing', pl: 'Duszenie' },
